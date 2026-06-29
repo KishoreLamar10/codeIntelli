@@ -1,148 +1,225 @@
-# Project Research Summary — Codebase Intelligence Platform
+# Project Research Summary
 
-**Date:** 2026-06-29
-**Sources:** STACK.md, FEATURES.md, ARCHITECTURE.md, PITFALLS.md
+**Project:** CodeIntelli - Codebase Intelligence Platform
+**Domain:** Graph-native code analysis + multi-agent AI PR review
+**Researched:** 2026-06-29
+**Confidence:** MEDIUM
+
+## Executive Summary
+
+CodeIntelli is a portfolio-grade codebase intelligence platform that ingests GitHub repositories, models their structure as a Neo4j property graph, and exposes that intelligence through a React/TypeScript frontend with D3.js visualization, a LangGraph multi-agent PR review pipeline, and semantic code search powered by pgvector. The platform differentiates from Sourcegraph (no graph DB), CodeScene (implicit git-history graph only), and GitHub Copilot Review (opaque black box) by making the code graph explicit and queryable, showing per-agent reasoning over real diffs, and combining vector similarity with graph proximity re-ranking. The recommended build approach is strict dependency-order construction: infrastructure first, then ingestion pipeline, then graph query API, then AI and search layers. Nothing in the AI or search tiers can be demonstrated without a populated Neo4j graph.
+
+The recommended technology decisions are well-established with one critical correction: **Claude API has no embeddings endpoint**. Anthropic's official partner is Voyage AI -- use `voyage-code-3` (December 2024), SOTA on 32 code retrieval benchmarks, 32K context, 1024-dimensional output matching the `Vector(1024)` pgvector column. Every other mandated technology (FastAPI, LangGraph, Neo4j, PostgreSQL/pgvector, Redis, React, D3.js) is the correct choice with specific version constraints and dead packages documented in STACK.md.
+
+The top implementation risks are: (1) silent data loss from missing LangGraph state reducers -- last-write-wins silently discards 2 of 3 agents findings; (2) Neo4j OOM from default 512MB Docker heap; (3) broken SSE in PR review if native EventSource is used instead of fetch + ReadableStream (EventSource cannot send POST bodies or Authorization headers); (4) tree-sitter API break at 0.23 that invalidates all pre-0.23 tutorials. All four are preventable with correct initial setup and will cause rewrites if discovered late.
 
 ---
 
 ## Key Findings
 
-### 1. Critical Spec Corrections (must address before implementation)
+### Recommended Stack
 
-| Issue | Original Spec | Correct Approach |
-|-------|--------------|------------------|
-| Embeddings | "Claude API" | Claude has **no embeddings endpoint**. Use `voyage-code-3` (Voyage AI — Anthropic's official partner, SOTA on 32 code benchmarks, 32K context, 1024-dim) |
-| Redis client | `aioredis` | `aioredis` is dead/merged. Use `redis.asyncio` from `redis[hiredis]>=4.2` |
-| JWT library | `python-jose` | Abandoned ~3 years. Use `PyJWT>=2.8.0` (FastAPI docs migrated in 2024) |
-| tree-sitter API | `Language.build_library()` | Broke at 0.23. New: `Language(tspython.language())` with `tree-sitter-python`, `tree-sitter-javascript`, `tree-sitter-typescript`, `tree-sitter-java` as PyPI packages |
-| SSE for PR review | `EventSource` | EventSource is GET-only, can't send JWT headers. Use `fetch + ReadableStream` for POST SSE. Use `@microsoft/fetch-event-source` for GET SSE with auth headers |
-| Ingestion jobs | `FastAPI BackgroundTasks` | No persistence, no retries, dies on crash. Use ARQ (async, Redis-backed, simpler than Celery) |
-| PostgreSQL Docker image | `postgres:16` | Use `pgvector/pgvector:pg16` — extension pre-installed |
+The backend runs Python 3.12 + FastAPI >=0.136.1 (built-in SSE, Pydantic v2) + uvicorn[standard]. Databases: Neo4j 5.x Community (graph), PostgreSQL 16 with pgvector 0.7+ (relational + vector), Redis 7 with redis[hiredis] via redis.asyncio namespace. Background jobs: ARQ (async-native, Redis-backed); Celery excluded. LangGraph >=1.2.6 orchestrates the 3-agent pipeline; anthropic >=0.40 calls claude-sonnet-4-6; voyageai calls voyage-code-3 for embeddings. AST parsing: tree-sitter >=0.25 with individual language packages. Auth: PyJWT >=2.8.0. Frontend: React 18 + TypeScript 5 + Vite 5 + Tailwind v3.4 + raw D3.js v7 + Framer Motion v11 + TanStack Query v5.
 
-### 2. Stack (pinned versions, 2025-current)
+**Dead packages -- never install:**
+- `aioredis` -- use `redis.asyncio` (part of `redis[hiredis] >=5.0`)
+- `python-jose` -- use `PyJWT >=2.8.0`
+- `py-tree-sitter-languages` -- abandoned; use individual `tree-sitter-*` packages
 
-**Backend:**
-- FastAPI 0.115+ with `asyncio` throughout
-- SQLAlchemy 2.0 async + asyncpg
-- PyJWT 2.8+
-- neo4j 5.x Python driver (connection pooling built-in)
-- ARQ 0.25+ for background ingestion jobs
-- redis[hiredis] 5.x — `import redis.asyncio as aioredis`
-- voyageai 0.3+ (for `voyage-code-3` embeddings)
-- tree-sitter 0.23+ with `tree-sitter-python`, `tree-sitter-javascript`, `tree-sitter-typescript`, `tree-sitter-java`
-- LangGraph 1.2.6 with `astream_events(input, version="v2")`
+**Core technologies:**
+- `FastAPI >=0.136.1`: HTTP + SSE -- built-in EventSourceResponse, Pydantic v2
+- `neo4j >=5.28` (AsyncGraphDatabase): graph store -- never share AsyncSession across tasks
+- `pgvector/pgvector:pg16` Docker image: vector search -- pre-installed extension, no custom Dockerfile
+- `voyageai` / `voyage-code-3`: embeddings -- Anthropic official partner; SOTA code retrieval; 1024-dim
+- `langgraph >=1.2.6`: agent orchestration -- parallel fan-out with Send, astream_events for SSE
+- `tree-sitter >=0.25` + language packages: AST parsing -- Language(module.language()) API (0.23+ only)
+- `arq >=0.28.0`: background jobs -- async-native; Redis-backed; persistence + retries
+- `redis[hiredis] >=5.0` (redis.asyncio): cache + pub/sub -- 10x faster via hiredis
+- `PyJWT >=2.8.0`: JWT auth -- FastAPI official recommendation as of 2024
+- `D3.js v7` (raw): graph viz -- full DOM control for click panel + search overlay
 
-**Frontend:**
-- React 18 + TypeScript 5
-- Tailwind CSS 3.4
-- D3.js 7 (SVG for <300 nodes, canvas fallback for larger graphs)
-- Framer Motion 11
-- `@microsoft/fetch-event-source` for SSE with auth headers
-- highlight.js for code syntax highlighting
+### Expected Features
 
-**Infrastructure:**
-- Neo4j 5.x — `neo4j:5` Docker image, **must set** `NEO4J_server_memory_heap_max__size=2G` and `NEO4J_server_memory_pagecache_size=1G`
-- PostgreSQL 16 — `pgvector/pgvector:pg16` image (not bare postgres)
-- Redis 7.x
-- ARQ worker as separate Compose service (same image, different CMD)
+**Must have (table stakes):**
+- GitHub repo ingestion (clone, AST parse, Neo4j graph)
+- Interactive D3.js dependency graph (static image unacceptable)
+- Graph query API: /dependencies, /callers, /hotspots, /orphans
+- Multi-agent PR review with structured output
+- JWT-protected API with token in memory (not localStorage)
+- Real-time ingestion progress via SSE (polling unacceptable)
+- query_time_ms on every API response
+- Docker Compose single-command startup
+- Empty states with icon + headline + CTA (no blank screens)
 
-### 3. Neo4j Graph Schema
+**Should have (differentiators):**
+- Hybrid semantic search: vector similarity + graph proximity re-ranking via Reciprocal Rank Fusion
+- Blast radius API: parameterized Cypher traversal returning risk-weighted caller chain
+- SSE streaming of per-agent reasoning steps (terminal-style log panel)
+- Structured risk score 0-100 with per-agent attribution
+- Orphan detection: zero in-degree function nodes (dead code candidates)
+- Ingestion pipeline metrics: files ingested, AST nodes, time elapsed (real numbers)
+- Hotspot analysis: high call frequency AND high complexity
 
-**Nodes:**
-- `Repository` — {name, url, language, file_count, ingested_at}
-- `File` — {path, language, line_count, fqn}
-- `Class` — {name, fqn, line_start, line_end, file_path}
-- `Function` — {name, fqn, line_start, line_end, params, cyclomatic_complexity}
-- `Import` — {name, source, alias}
+**Defer (v2+):**
+- Git churn analysis for hotspots (requires git log parsing)
+- Change coupling visualization (co-evolved files, CodeScene-style)
+- Multi-repo cross-repository analysis
 
-**Relationships:**
-- `(:Repository)-[:CONTAINS]->(:File)`
-- `(:File)-[:CONTAINS]->(:Class|:Function|:Import)`
-- `(:Class)-[:CONTAINS]->(:Function)`
-- `(:Function)-[:CALLS]->(:Function)` — resolved via two-pass FQN symbol table
-- `(:File)-[:IMPORTS]->(:Import)`
-- `(:Class)-[:EXTENDS]->(:Class)`
-- `(:Class)-[:IMPLEMENTS]->(:Class)`
+### Architecture Approach
 
-**Indexes (must create before ingestion):**
-```cypher
-CREATE CONSTRAINT repo_url IF NOT EXISTS FOR (r:Repository) REQUIRE r.url IS UNIQUE;
-CREATE CONSTRAINT file_fqn IF NOT EXISTS FOR (f:File) REQUIRE f.fqn IS UNIQUE;
-CREATE CONSTRAINT func_fqn IF NOT EXISTS FOR (f:Function) REQUIRE f.fqn IS UNIQUE;
-CREATE CONSTRAINT class_fqn IF NOT EXISTS FOR (c:Class) REQUIRE c.fqn IS UNIQUE;
-CREATE INDEX file_path IF NOT EXISTS FOR (f:File) ON (f.path);
-```
+Strict layered architecture: React frontend communicates exclusively with FastAPI via HTTP and SSE; FastAPI routes to Neo4j (graph queries), PostgreSQL (job state + embeddings), and Redis (cache + pub/sub); ARQ worker runs ingestion and publishes progress via Redis pub/sub. Ingestion is a two-pass process: Pass 1 builds a global symbol table of all FQNs; Pass 2 resolves cross-file CALLS edges. Embeddings at function level (not file level) stored in pgvector with HNSW index. LangGraph uses Send for true parallel fan-out and astream_events for SSE. Hybrid search uses Reciprocal Rank Fusion -- never raw score addition.
 
-**Write pattern:** Always use `MERGE` on `fqn` for idempotent ingestion.
+**Major components:**
+1. **Ingestion Pipeline** (ARQ worker) -- clone, AST parse, two-pass call resolution, Neo4j write (<=500 nodes/tx), voyage-code-3 embeddings, pgvector write
+2. **Neo4j Graph Store** -- Repository/File/Class/Function nodes; CALLS, CONTAINS, IMPORTS, EXTENDS; full-text index + uniqueness constraints
+3. **FastAPI API Layer** -- Redis-cached graph endpoints (5-min TTL); SSE for ingestion and agents; JWT middleware all routes
+4. **LangGraph 3-Agent Pipeline** -- Security + Dependency Impact + Code Quality via Send fan-out; Synthesis Agent with Annotated[list, operator.add] reducer
+5. **Semantic Search** -- pgvector HNSW + Neo4j 2-hop proximity; Reciprocal Rank Fusion re-ranking
+6. **React Frontend** -- D3.js SVG graph (canvas fallback >300 nodes); fetch + ReadableStream for PR review SSE; @microsoft/fetch-event-source for ingestion SSE
 
-### 4. LangGraph Architecture
+### Critical Pitfalls
 
-- `StateGraph` with parallel fan-out via `Send` API
-- 3 parallel agent nodes (Security, DependencyImpact, CodeQuality) fan out from `analyze` node
-- `Annotated[list, operator.add]` on ALL shared state list fields — without this, last agent to finish silently overwrites others
-- Synthesis node runs after all 3 complete via `add_edge`
-- Streaming: `graph.astream_events(input, version="v2")` in FastAPI async generator → `StreamingResponse`
-- Frontend: `fetch + ReadableStream` (POST) — parse SSE chunks manually
+1. **LangGraph parallel state reducer missing** -- without `Annotated[list, operator.add]` on every field parallel agents write, last-write-wins silently overwrites 2 of 3 agents findings. Synthesis Agent computes risk from 1 agent. Define state schema with reducers before writing any agent node.
 
-### 5. pgvector / Semantic Search
+2. **Neo4j Docker OOM** -- default heap.max_size=512MB OOMs on real repositories. Set `NEO4J_server_memory_heap_max__size=2G` and `NEO4J_server_memory_pagecache_size=1G` in docker-compose.yml before any data is written. Batch all writes at <=500 nodes/tx.
 
-- Index type: **HNSW** (not IVFFlat) — supports online inserts for incremental ingestion, ~40% lower latency
-- Default params: `m=16, ef_construction=64`
-- Embed at function level: signature + docstring + first 512 tokens of body
-- Hybrid reranking: cosine similarity score + graph proximity bonus from Neo4j neighbor traversal → RRF (Reciprocal Rank Fusion), not raw score addition
-- Must run `CREATE EXTENSION IF NOT EXISTS vector` as first Alembic migration
-- Register async handler: `register_vector_async` in asyncpg event listener
+3. **tree-sitter API break at 0.23** -- `Language.build_library()` removed; all pre-0.23 tutorials wrong. Use `Language(tspython.language())` pattern. Check `root_node.has_error` after every parse -- ERROR nodes propagate silently into Neo4j.
 
-### 6. Job Progress Architecture
+4. **Wrong SSE client pattern** -- Native EventSource cannot send Authorization headers and only supports GET. PR review is POST. Use `fetch + ReadableStream` for PR review; `@microsoft/fetch-event-source` for ingestion progress (JWT header required). Retrofitting the frontend is expensive.
 
-- PostgreSQL `jobs` table: state machine `queued → cloning → parsing → graphing → embedding → complete | failed`
-- Redis pub/sub: per-job channel `job:{job_id}:progress` for real-time events
-- SSE endpoint: subscribe to Redis channel; check PostgreSQL status on connect to handle late-joining clients
-- ARQ worker picks up jobs from Redis queue, updates both PostgreSQL and publishes to Redis channel
+5. **Claude API has no embeddings endpoint** -- Use `voyageai.AsyncClient` with `voyage-code-3` and `output_dimension=1024`. pgvector column must be `Vector(1024)`. Any reference to Claude embeddings will fail at runtime.
 
-### 7. Critical Pitfalls
+6. **pgvector hybrid scoring** -- never add raw cosine similarity (range 0-2) to graph proximity score (range 0-1). Use Reciprocal Rank Fusion: `1.0 / (60 + rank)` per method, merge ranked lists.
 
-| Pitfall | Prevention |
-|---------|-----------|
-| Neo4j Docker OOM | Set `heap_max=2G`, `pagecache=1G` in Phase 1 docker-compose.yml |
-| LangGraph parallel state overwrite | `Annotated[list, operator.add]` on every shared state field |
-| EventSource can't send JWT headers | Use `@microsoft/fetch-event-source` for GET SSE; `fetch + ReadableStream` for POST SSE |
-| tree-sitter Docker build failure | Use pre-compiled `tree-sitter-*` PyPI packages, not per-language grammar compilation |
-| D3.js SVG cliff at ~300 nodes | Build canvas fallback in Phase 4 alongside SVG, not after |
-| Cross-file call resolution | Two-pass: collect all FQNs first, then resolve calls (Phase 2) |
-| pgvector extension missing | `pgvector/pgvector:pg16` image + first Alembic migration |
-| ARQ worker not in Compose | ARQ runs as separate `worker` service in docker-compose.yml |
+7. **D3.js SVG performance cliff** -- SVG collapses at ~300+ nodes (force tick triggers 300+ synchronous DOM mutations). Build canvas fallback path from day one; do not retrofit.
 
 ---
 
 ## Implications for Roadmap
 
-### Phase 1 — Infrastructure (Docker Compose)
-Must include: Neo4j memory env vars, `pgvector/pgvector:pg16` image, ARQ worker service, health checks for all services (Neo4j is slow to start), named volumes for data persistence, Redis connection pool via `lifespan` hook in FastAPI.
+### Phase 1: Infrastructure Foundation
+**Rationale:** Neo4j heap must be configured at container creation -- changing it later requires destroying the volume. All services must be healthy before any connecting code runs. Dead package pitfalls must be avoided from the first requirements.txt.
+**Delivers:** Docker Compose (Neo4j 2G heap, PostgreSQL + pgvector extension, Redis, backend, ARQ worker, frontend dev server). Alembic initial migration with CREATE EXTENSION IF NOT EXISTS vector. Neo4j index + constraint creation script. Service health checks (HTTP 7474 for Neo4j -- not neo4j status binary). VOYAGE_API_KEY in env.
+**Avoids:** Neo4j OOM, Neo4j health check false negatives, slow WSL2 filesystem, aioredis dead package
+**Research flag:** Standard patterns -- skip research phase.
 
-### Phase 2 — Ingestion Pipeline
-Must include: Create all 4 Cypher indexes before first write, two-pass AST parsing (FQNs first, call resolution second), APOC batch transactions (500 records/tx), tree-sitter 0.23 API pattern, graceful handling of parse errors (`root_node.has_error`), ARQ job with PostgreSQL state machine + Redis pub/sub.
+### Phase 2: Ingestion Pipeline
+**Rationale:** Critical path. Graph API, D3 visualizer, semantic search, and PR review are all blocked until at least one real repository is successfully ingested.
+**Delivers:** tree-sitter AST parser (Python/JS/TS/Java with Language(module.language()) pattern), two-pass cross-file call resolution, Neo4j batched writer (<=500 nodes/tx), voyage-code-3 embedding generation, pgvector HNSW write, ARQ job state machine, Redis pub/sub progress broadcast, GET /ingest/{job_id}/stream SSE endpoint, POST /ingest trigger.
+**Avoids:** tree-sitter API break, ERROR node propagation (has_error check), unbatched Neo4j transactions, IVFFlat index (use HNSW from first migration)
+**Research flag:** Cross-file call resolution tradeoffs; APOC vs Python-loop batching. Consider research sub-phase.
 
-### Phase 3 — Graph Query API
-Redis caching decorator, parameterized Cypher (no string concat), `query_time_ms` in every response.
+### Phase 3: Graph Query API
+**Rationale:** With Neo4j populated, endpoints can be built and tested against real data. Redis caching applied here -- query_time_ms depends on instrumenting cache hit vs miss timing.
+**Delivers:** /dependencies, /callers, /hotspots, /orphans, /blast-radius endpoints. Redis 5-min TTL cache. query_time_ms in every response via middleware. Parameterized Cypher only.
+**Avoids:** Cypher full-graph scans -- verify every query with EXPLAIN before shipping.
+**Research flag:** Standard patterns -- skip research phase.
 
-### Phase 4 — Auth + D3 Visualizer
-JWT with PyJWT (not python-jose). D3.js force simulation with canvas fallback built from the start (not retrofitted). `@microsoft/fetch-event-source` for SSE endpoints that need auth headers.
+### Phase 4: JWT Auth
+**Rationale:** Cross-cutting concern. Must protect graph query endpoints before the D3 frontend connects.
+**Delivers:** POST /auth/register, POST /auth/login, GET /auth/me. FastAPI Depends JWT middleware. Token in React memory (not localStorage). GET /auth/me called on page load to revalidate.
+**Avoids:** python-jose dead package; localStorage token storage
+**Research flag:** Standard patterns -- skip research phase.
 
-### Phase 5 — LangGraph PR Review Pipeline
-`Annotated[list, operator.add]` state reducer defined before any agent node. `fetch + ReadableStream` on frontend (POST endpoint). Exponential backoff on Claude API calls. Risk score computed in synthesis node from all 3 agents' findings.
+### Phase 5: D3.js Graph Visualizer
+**Rationale:** With graph API + auth live, the frontend consumes real data. D3 must be built against the actual API response shape.
+**Delivers:** Force-directed SVG graph (nodes sized by degree, colored by type), canvas fallback >300 nodes, click panel, search filter overlay, hotspot toggle. All data from live graph API.
+**Avoids:** SVG performance cliff -- build canvas fallback from day one; react-force-graph wrapper (cannot support required DOM interactions)
+**Research flag:** Canvas rendering fallback with D3 force simulation is non-trivial. Recommend spike before full implementation.
 
-### Phase 6 — Semantic Search
-`voyage-code-3` for embeddings (not Claude API). HNSW index created in Alembic. RRF hybrid reranking. CMD+K search shortcut, progressive result rendering.
+### Phase 6: LangGraph PR Review Pipeline
+**Rationale:** Most complex feature. Requires graph API live (agents query Neo4j for dependency context). Must be built after auth so SSE endpoint is protected from creation.
+**Delivers:** 3-agent parallel graph (Security, Dependency Impact, Code Quality) via Send fan-out. Synthesis Agent with risk score 0-100 and per-agent attribution. SSE via fetch + ReadableStream (POST body -- NOT EventSource). X-Accel-Buffering: no on StreamingResponse. Exponential backoff on Claude 429/529.
+**Avoids:** Missing state reducers (Annotated[list, operator.add]), SSE proxy buffering (X-Accel-Buffering: no), native EventSource for POST SSE, simultaneous Claude rate limit exhaustion
+**Research flag:** LangGraph Send fan-out, astream_events v2, checkpoint + SSE integration. Recommend research sub-spike.
 
-### Phase 7 — Tests + Docs
-50+ Pytest tests. README ASCII diagram. `.env.example`. Real API call examples against a real repo.
+### Phase 7: Semantic Code Search
+**Rationale:** Depends on embeddings written to pgvector during Phase 2. Hybrid re-ranking requires both pgvector and Neo4j live.
+**Delivers:** POST /search endpoint. pgvector HNSW index (cosine ops). Hybrid RRF re-ranking (vector ANN top-30 + Neo4j 2-hop neighborhood). Search results UI with source preview.
+**Avoids:** IVFFlat index (HNSW only), naive score addition (RRF only -- 1.0 / (60 + rank))
+**Research flag:** RRF tuning and HNSW performance -- verify with EXPLAIN during implementation.
+
+### Phase 8: Tests + README
+**Rationale:** Test suite verifies the complete system with real data. 50+ Pytest tests required.
+**Delivers:** Pytest suite (graph ingestion, API endpoints, agent output schema validation). README with ASCII architecture diagram, setup steps, real curl examples with real output.
+**Research flag:** Standard patterns -- skip research phase.
+
+### Phase Ordering Rationale
+
+- Infrastructure before everything: Neo4j heap set at container creation; changing later destroys the volume
+- Ingestion before graph API: endpoints return empty results without data; real data catches schema mismatches early
+- Graph API before frontend: D3 must be built against actual API response shape; mocked data creates late integration bugs
+- Auth before LangGraph: SSE endpoint for PR review must be JWT-protected from creation
+- LangGraph before semantic search: higher complexity and risk; complete while momentum is fresh
+- Inline unit tests for AST parsing and graph schema should be written alongside Phases 2-3
+
+### Research Flags
+
+Needs research phase during planning:
+- **Phase 2 (Ingestion):** Cross-file call resolution accuracy; APOC batch strategy vs Python-loop batching
+- **Phase 5 (D3 Visualizer):** Canvas rendering fallback with D3 force simulation -- spike recommended
+- **Phase 6 (LangGraph Agents):** Send fan-out, astream_events v2, checkpoint + SSE integration
+
+Standard patterns (skip research phase):
+- **Phase 1 (Infrastructure):** Docker Compose well-documented
+- **Phase 3 (Graph Query API):** Cypher + Redis caching standard
+- **Phase 4 (Auth):** JWT + FastAPI Depends standard
+- **Phase 8 (Tests + README):** pytest-asyncio + httpx standard
+
+---
+
+## Confidence Assessment
+
+| Area | Confidence | Notes |
+|------|------------|-------|
+| Stack | MEDIUM | All packages verified against PyPI and official docs. Dead packages confirmed abandoned. Voyage AI confirmed against Anthropic docs. |
+| Features | MEDIUM | Competitive landscape cross-checked against Sourcegraph, CodeScene, GitHub Copilot, SonarQube, Nx. Embedding model resolved to voyage-code-3. |
+| Architecture | MEDIUM | Patterns cross-verified across official docs and production guides. Two-pass call resolution ~85% accuracy is an estimate. Canvas fallback threshold from D3 community benchmarks. |
+| Pitfalls | MEDIUM | Critical pitfalls verified against official Neo4j, LangGraph, tree-sitter, Anthropic, and pgvector docs. |
+
+**Overall confidence:** MEDIUM
+
+### Gaps to Address
+
+- **Embedding model**: FEATURES.md initially suggested sentence-transformers; STACK.md resolves to voyage-code-3. Add VOYAGE_API_KEY to docker-compose env and .env.example in Phase 1.
+
+- **tree-sitter package strategy**: ARCHITECTURE.md references tree-sitter-language-pack; STACK.md recommends individual packages. Use individual packages for explicit version pinning. Resolve in Phase 2 planning.
+
+- **ARQ vs BackgroundTasks**: ARCHITECTURE.md uses BackgroundTasks in examples; use ARQ (persistence, retries, cross-restart survival). Resolve in Phase 2 planning.
+
+- **Neo4j heap size**: STACK.md sets 1G; PITFALLS.md recommends 2G based on real-repo OOM analysis. Use 2G in Phase 1 docker-compose.yml.
+
+- **D3.js canvas fallback**: Research flags performance cliff at ~300 nodes but does not provide complete canvas rendering path. Spike needed in Phase 5 planning.
 
 ---
 
 ## Sources
 
-- STACK.md — PyPI docs, FastAPI migration guides, LangGraph 1.2.6 release notes, Neo4j Python driver docs
-- FEATURES.md — Sourcegraph, CodeScene, GitHub Copilot Code Review analysis
-- ARCHITECTURE.md — LangGraph streaming patterns, Neo4j schema conventions, pgvector HNSW benchmarks
-- PITFALLS.md — Neo4j GitHub issues, LangGraph state reducer docs, tree-sitter 0.23 release notes
+### Primary (official docs)
+- https://docs.anthropic.com/en/docs/build-with-claude/embeddings -- no Claude embeddings endpoint; Voyage AI recommended
+- https://blog.voyageai.com/2024/12/04/voyage-code-3/ -- model specs, benchmarks, dimension options
+- https://github.com/tree-sitter/py-tree-sitter/releases -- API changes at 0.23; Language.build_library() removal
+- https://neo4j.com/docs/api/python-driver/current/async_api.html -- AsyncGraphDatabase, AsyncSession thread-safety
+- https://neo4j.com/docs/operations-manual/current/performance/memory-configuration/ -- heap + pagecache settings
+- https://neo4j.com/docs/cypher-manual/current/indexes/syntax/ -- index syntax, EXPLAIN usage
+- https://fastapi.tiangolo.com/release-notes/ -- 0.135+ built-in SSE
+- https://github.com/fastapi/fastapi/discussions/11345 -- PyJWT replacing python-jose
+- https://redis.readthedocs.io/en/stable/examples/asyncio_examples.html -- aioredis deprecation
+- https://platform.claude.ai/docs/en/api/rate-limits -- 429 vs 529, retry-after header
+
+### Secondary (community, cross-verified)
+- https://dev.to/kasi_viswanath/streaming-ai-agent-with-fastapi-langgraph-2025-26-guide-1nkn -- astream_events v2
+- Parallel Nodes in LangGraph (Medium) -- Send fan-out, reducer behavior
+- https://aws.amazon.com/blogs/database/optimize-generative-ai-applications-with-pgvector-indexing-a-deep-dive-into-ivfflat-and-hnsw-techniques/ -- HNSW vs IVFFlat
+- https://micelclaw.com/blog/hybrid-search-rrf/ -- RRF implementation
+- https://neo4j.com/blog/developer/enhancing-hybrid-retrieval-graphrag-python-package/ -- Neo4j + pgvector hybrid
+- https://graphaware.com/blog/scale-up-your-d3-graph-visualisation-webgl-canvas-with-pixi-js/ -- SVG cliff, canvas fallback
+
+### Competitive Analysis
+- https://sourcegraph.com/blog/code-search-to-code-intelligence -- feature benchmarking
+- https://codescene.com/product/behavioral-code-analysis -- hotspot/coupling features
+- https://github.blog/changelog/2026-06-25-copilot-code-review-analysis-depth-and-efficiency-updates/ -- AI PR review baseline
+
+---
+*Research completed: 2026-06-29*
+*Ready for roadmap: yes*
