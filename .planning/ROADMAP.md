@@ -38,7 +38,11 @@
   5. `.env.example` contains every required key with descriptive comments; no secrets appear anywhere in the repository
 
 **Research flags**: Standard Docker Compose patterns — no research sub-phase needed.
-**Plans**: TBD
+**Plans**: 4 plans
+- [ ] 01-PLAN.md — Backend FastAPI skeleton, async DB/cache connections, /health, ARQ worker, backend image (Wave 1)
+- [ ] 02-PLAN.md — React + TypeScript + Vite + Tailwind frontend scaffold and dev container (Wave 1)
+- [ ] 03-PLAN.md — Async Alembic environment + first migration enabling pgvector (Wave 2)
+- [ ] 04-PLAN.md — docker-compose.yml (6 services, health gating, Neo4j memory), .env.example, bring-up verification (Wave 3)
 
 ---
 
@@ -261,7 +265,7 @@
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Infrastructure Foundation | 0/? | Not started | - |
+| 1. Infrastructure Foundation | 0/4 | Planned | - |
 | 2. Ingestion Pipeline | 0/? | Not started | - |
 | 3. Graph Query API + Auth | 0/? | Not started | - |
 | 4. D3.js Graph Visualizer | 0/? | Not started | - |
