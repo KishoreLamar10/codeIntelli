@@ -141,22 +141,95 @@
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| INFRA-01–06 | Phase 1 | Pending |
-| AUTH-01–05 | Phase 3 | Pending |
-| INGEST-01–11 | Phase 2 | Pending |
-| GRAPH-01–08 | Phase 3 | Pending |
-| VIZ-01–07 | Phase 4 | Pending |
-| PR-01–14 | Phase 5 | Pending |
-| SRCH-01–09 | Phase 6 | Pending |
-| UI-01–09 | Phase 1–6 (cross-cutting) | Pending |
-| TEST-01–05 | Phase 7 | Pending |
-| DOC-01–04 | Phase 7 | Pending |
+| INFRA-01 | Phase 1 | Pending |
+| INFRA-02 | Phase 1 | Pending |
+| INFRA-03 | Phase 1 | Pending |
+| INFRA-04 | Phase 1 | Pending |
+| INFRA-05 | Phase 1 | Pending |
+| INFRA-06 | Phase 1 | Pending |
+| INGEST-01 | Phase 2 | Pending |
+| INGEST-02 | Phase 2 | Pending |
+| INGEST-03 | Phase 2 | Pending |
+| INGEST-04 | Phase 2 | Pending |
+| INGEST-05 | Phase 2 | Pending |
+| INGEST-06 | Phase 2 | Pending |
+| INGEST-07 | Phase 2 | Pending |
+| INGEST-08 | Phase 2 | Pending |
+| INGEST-09 | Phase 2 | Pending |
+| INGEST-10 | Phase 2 | Pending |
+| INGEST-11 | Phase 2 | Pending |
+| GRAPH-01 | Phase 3 | Pending |
+| GRAPH-02 | Phase 3 | Pending |
+| GRAPH-03 | Phase 3 | Pending |
+| GRAPH-04 | Phase 3 | Pending |
+| GRAPH-05 | Phase 3 | Pending |
+| GRAPH-06 | Phase 3 | Pending |
+| GRAPH-07 | Phase 3 | Pending |
+| GRAPH-08 | Phase 3 | Pending |
+| AUTH-01 | Phase 3 | Pending |
+| AUTH-02 | Phase 3 | Pending |
+| AUTH-03 | Phase 3 | Pending |
+| AUTH-04 | Phase 3 | Pending |
+| AUTH-05 | Phase 3 | Pending |
+| UI-01 | Phase 3 | Pending |
+| UI-02 | Phase 3 | Pending |
+| UI-03 | Phase 3 | Pending |
+| VIZ-01 | Phase 4 | Pending |
+| VIZ-02 | Phase 4 | Pending |
+| VIZ-03 | Phase 4 | Pending |
+| VIZ-04 | Phase 4 | Pending |
+| VIZ-05 | Phase 4 | Pending |
+| VIZ-06 | Phase 4 | Pending |
+| VIZ-07 | Phase 4 | Pending |
+| UI-04 | Phase 4 | Pending |
+| UI-05 | Phase 4 | Pending |
+| UI-06 | Phase 4 | Pending |
+| UI-07 | Phase 4 | Pending |
+| UI-09 | Phase 4 | Pending |
+| PR-01 | Phase 5 | Pending |
+| PR-02 | Phase 5 | Pending |
+| PR-03 | Phase 5 | Pending |
+| PR-04 | Phase 5 | Pending |
+| PR-05 | Phase 5 | Pending |
+| PR-06 | Phase 5 | Pending |
+| PR-07 | Phase 5 | Pending |
+| PR-08 | Phase 5 | Pending |
+| PR-09 | Phase 5 | Pending |
+| PR-10 | Phase 5 | Pending |
+| PR-11 | Phase 5 | Pending |
+| PR-12 | Phase 5 | Pending |
+| PR-13 | Phase 5 | Pending |
+| PR-14 | Phase 5 | Pending |
+| UI-08 | Phase 5 | Pending |
+| SRCH-01 | Phase 6 | Pending |
+| SRCH-02 | Phase 6 | Pending |
+| SRCH-03 | Phase 6 | Pending |
+| SRCH-04 | Phase 6 | Pending |
+| SRCH-05 | Phase 6 | Pending |
+| SRCH-06 | Phase 6 | Pending |
+| SRCH-07 | Phase 6 | Pending |
+| SRCH-08 | Phase 6 | Pending |
+| SRCH-09 | Phase 6 | Pending |
+| TEST-01 | Phase 7 | Pending |
+| TEST-02 | Phase 7 | Pending |
+| TEST-03 | Phase 7 | Pending |
+| TEST-04 | Phase 7 | Pending |
+| TEST-05 | Phase 7 | Pending |
+| DOC-01 | Phase 7 | Pending |
+| DOC-02 | Phase 7 | Pending |
+| DOC-03 | Phase 7 | Pending |
+| DOC-04 | Phase 7 | Pending |
 
 **Coverage:**
-- v1 requirements: 63 total
-- Mapped to phases: 63
+- v1 requirements: 78 total (INFRA×6, AUTH×5, INGEST×11, GRAPH×8, VIZ×7, PR×14, SRCH×9, UI×9, TEST×5, DOC×4)
+- Mapped to phases: 78
 - Unmapped: 0 ✓
+
+**UI requirement phase assignments:**
+- UI-01, UI-02, UI-03 → Phase 3 (design tokens established with first login page)
+- UI-04, UI-05, UI-06, UI-07, UI-09 → Phase 4 (app shell built with D3 visualizer)
+- UI-08 → Phase 5 (severity badges first used in PR Review Pipeline)
 
 ---
 *Requirements defined: 2026-06-29*
-*Last updated: 2026-06-29 after initial definition*
+*Last updated: 2026-06-29 — traceability updated with explicit per-requirement phase mapping; UI requirements assigned to specific phases; count corrected from 63 to 78*
