@@ -1,0 +1,139 @@
+services:
+
+  # ---------------------------------------------------------------------------
+  # Neo4j — property graph for AST relationships
+  # Heap/pagecache tuning required to prevent OOM on real repos (INFRA-02).
+  # APOC plugin enabled for advanced graph queries in later phases.
+  # ---------------------------------------------------------------------------
+  neo4j:
+    image: neo4j:5-community
+    ports:
+      - "7474:7474"
+      - "7687:7687"
+    environment:
+      NEO4J_AUTH: ${NEO4J_AUTH}
+      NEO4J_PLUGINS: '["apoc"]'
+      NEO4J_server_memory_heap_initial__size: 2G
+      NEO4J_server_memory_heap_max__size: 2G
+      NEO4J_server_memory_pagecache_size: 1G
+    volumes:
+      - neo4j_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:7474 || exit 1"]
+      interval: 30s
+      timeout: 15s
+      retries: 10
+      start_period: 90s
+
+  # ---------------------------------------------------------------------------
+  # PostgreSQL + pgvector — relational store and vector similarity search
+  # Uses pre-built pgvector image so no custom Dockerfile is needed (INFRA-03).
+  # ---------------------------------------------------------------------------
+  postgres:
+    image: pgvector/pgvector:pg16
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $POSTGRES_USER -d $POSTGRES_DB"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # ---------------------------------------------------------------------------
+  # Redis — async job queue backing store for ARQ + pub/sub for job progress
+  # ---------------------------------------------------------------------------
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  # ---------------------------------------------------------------------------
+  # Backend — FastAPI/uvicorn API server
+  # Runs `alembic upgrade head` before serving so the pgvector extension and
+  # all schema migrations are applied before any request can reach the API.
+  # Gated behind neo4j/postgres/redis health checks (INFRA-05).
+  # ---------------------------------------------------------------------------
+  backend:
+    build: ./backend
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    depends_on:
+      neo4j:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command:
+      - "sh"
+      - "-c"
+      - "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    healthcheck:
+      test:
+        - "CMD"
+        - "python"
+        - "-c"
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+  # ---------------------------------------------------------------------------
+  # Worker — ARQ ingestion job processor
+  # Shares the same image as backend. Starts only after backend is healthy so
+  # migrations are guaranteed complete before the worker processes any jobs.
+  # No published ports — worker communicates via Redis only (INFRA-04).
+  # ---------------------------------------------------------------------------
+  worker:
+    build: ./backend
+    env_file:
+      - .env
+    depends_on:
+      neo4j:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+    command: ["arq", "app.workers.ingestion.WorkerSettings"]
+
+  # ---------------------------------------------------------------------------
+  # Frontend — Vite dev server (React + TypeScript + Tailwind)
+  # HMR enabled; nginx replaces this in production builds.
+  # ---------------------------------------------------------------------------
+  frontend:
+    build: ./frontend
+    ports:
+      - "5173:5173"
+    environment:
+      VITE_API_URL: ${VITE_API_URL}
+    depends_on:
+      - backend
+
+# ---------------------------------------------------------------------------
+# Named volumes — persisted across container restarts
+# ---------------------------------------------------------------------------
+volumes:
+  neo4j_data:
+  postgres_data:
+  redis_data:
