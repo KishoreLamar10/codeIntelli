@@ -1,0 +1,43 @@
+# =============================================================================
+# CodeIntelli — Root Docker Ignore Rules
+# =============================================================================
+# This file limits the Docker build context sent to the daemon when building
+# from the repo root. Service-level Dockerfiles have their own .dockerignore
+# files in their respective directories.
+# =============================================================================
+
+# --- Version control ---
+.git
+.gitignore
+.gitattributes
+
+# --- Planning artifacts ---
+.planning
+
+# --- Secrets ---
+.env
+.env.local
+
+# --- Node ---
+node_modules
+
+# --- Python ---
+__pycache__
+*.pyc
+*.pyo
+.pytest_cache
+.mypy_cache
+
+# --- Editors ---
+.vscode
+.idea
+*.swp
+*.swo
+
+# --- Logs ---
+*.log
+logs/
+
+# --- OS ---
+.DS_Store
+Thumbs.db

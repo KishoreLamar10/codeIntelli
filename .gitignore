@@ -1,0 +1,60 @@
+# =============================================================================
+# CodeIntelli — Git Ignore Rules
+# =============================================================================
+
+# --- Secrets (INFRA-06: .env must never be committed) ---
+.env
+.env.local
+.env.*.local
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.so
+*.egg
+*.egg-info/
+dist/
+build/
+.eggs/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.pyi
+htmlcov/
+.coverage
+.coverage.*
+coverage.xml
+
+# --- Virtual environments ---
+.venv/
+venv/
+env/
+ENV/
+
+# --- Node / Frontend ---
+node_modules/
+frontend/dist/
+frontend/.vite/
+.npm/
+
+# --- Docker ---
+docker-compose.override.yml
+
+# --- Editors ---
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# --- Logs ---
+*.log
+logs/
+
+# --- OS ---
+.DS_Store
+desktop.ini
