@@ -64,7 +64,12 @@
 - tree-sitter Language(module.language()) API (0.23+ only) — validate `root_node.has_error` pattern
 - INGEST-06: Two-pass FQN collection + CALLS resolution must be designed before implementation
 
-**Plans**: TBD
+**Plans**: 5 plans
+- [ ] 01-PLAN.md — ARQ job + PostgreSQL state machine + POST /api/ingest + SSRF/size/secret controls (Wave 1)
+- [ ] 02-PLAN.md — tree-sitter multi-language AST parser + two-pass FQN/CALLS resolution (Wave 1)
+- [ ] 03-PLAN.md — Neo4j graph writer: fqn constraints + UNWIND-batched MERGE nodes/relationships (Wave 2)
+- [ ] 04-PLAN.md — voyage-code-3 embeddings + pgvector code_embeddings table + HNSW index (Wave 2)
+- [ ] 05-PLAN.md — FastAPI SSE progress endpoint + React ingestion form/progress component (Wave 3)
 
 ---
 
@@ -266,7 +271,7 @@
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Infrastructure Foundation | 4/4 | Complete | 2026-07-20 |
-| 2. Ingestion Pipeline | 0/? | Not started | - |
+| 2. Ingestion Pipeline | 0/5 | Planned | - |
 | 3. Graph Query API + Auth | 0/? | Not started | - |
 | 4. D3.js Graph Visualizer | 0/? | Not started | - |
 | 5. LangGraph PR Review Pipeline | 0/? | Not started | - |
