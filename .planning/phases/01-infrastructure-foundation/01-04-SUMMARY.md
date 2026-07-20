@@ -25,8 +25,8 @@ decisions:
   - "Root .dockerignore excludes .planning/ to keep planning artifacts out of Docker build contexts"
 metrics:
   duration: "~2h 16m"
-  completed: "2026-06-30"
-  tasks_completed: 2
+  completed: "2026-07-20"
+  tasks_completed: 3
   tasks_total: 3
   files_created: 4
   files_modified: 1
@@ -43,7 +43,7 @@ Docker Compose 6-service orchestration with health-gated startup, Neo4j memory t
 |------|------|--------|-------|
 | 1 | docker-compose.yml with 6 services, health checks, ordered startup | aee20c2 | docker-compose.yml, backend/Dockerfile |
 | 2 | .env.example, .gitignore, root .dockerignore | 71fe8b8 | .env.example, .gitignore, .dockerignore |
-| 3 | Supply-chain review and full-stack bring-up | CHECKPOINT | Awaiting human verification |
+| 3 | Supply-chain review and full-stack bring-up | 1cc7bc0 | Human approved — all 6 services healthy, /health 200, pgvector active, Neo4j heap 2G, worker running, frontend reachable, .env untracked |
 
 ## What Was Built
 
@@ -90,9 +90,7 @@ Root-level file excludes `.git`, `.planning`, `.env`, `__pycache__`, `node_modul
 
 ## Checkpoint Status
 
-Task 3 is a `checkpoint:human-verify` with `gate="blocking-human"` for supply-chain review and full-stack bring-up. Execution is paused pending human verification.
-
-See "CHECKPOINT REACHED" message for the full verification checklist.
+Task 3 (supply-chain review and full-stack bring-up) verified by human on 2026-07-20. All 6 services started healthy, all Phase 1 success criteria confirmed.
 
 ## Requirements Addressed
 
