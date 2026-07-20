@@ -1,14 +1,10 @@
 import { useEffect, useState } from 'react'
 
-interface ServiceHealth {
+interface HealthResponse {
+  status: string
   postgres: boolean
   neo4j: boolean
   redis: boolean
-}
-
-interface HealthResponse {
-  status: string
-  services: ServiceHealth
 }
 
 type HealthState =
@@ -97,9 +93,9 @@ export default function App() {
                 <span className="h-2 w-2 rounded-full bg-emerald-400" />
                 <span className="text-sm font-medium text-emerald-400">All services healthy</span>
               </div>
-              <ServiceBadge name="postgres" healthy={health.data.services.postgres} />
-              <ServiceBadge name="neo4j" healthy={health.data.services.neo4j} />
-              <ServiceBadge name="redis" healthy={health.data.services.redis} />
+              <ServiceBadge name="postgres" healthy={health.data.postgres} />
+              <ServiceBadge name="neo4j" healthy={health.data.neo4j} />
+              <ServiceBadge name="redis" healthy={health.data.redis} />
             </div>
           )}
 
