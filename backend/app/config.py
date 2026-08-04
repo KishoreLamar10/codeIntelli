@@ -13,8 +13,10 @@ class Settings(BaseSettings):
     neo4j_password: str = "neo4j"
     redis_url: str = "redis://localhost:6379"
     jwt_secret: str = "changeme"
-    anthropic_api_key: Optional[str] = None
+    gemini_api_key: Optional[str] = None
+    gemini_model: str = "gemini-2.5-flash"
     voyage_api_key: Optional[str] = None
+    github_token: Optional[str] = None
 
 
 @functools.lru_cache

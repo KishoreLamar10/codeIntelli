@@ -1,6 +1,9 @@
+import logging
 from contextlib import asynccontextmanager
 
 import redis.asyncio
+from arq import create_pool
+from arq.connections import RedisSettings
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -9,6 +12,9 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 
 from app.config import get_settings
+from app.routers import auth, graph, ingestion, pr_review, search
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
 
 
 @asynccontextmanager
@@ -22,14 +28,17 @@ async def lifespan(app: FastAPI):
         auth=(settings.neo4j_user, settings.neo4j_password),
     )
     redis_client = redis.asyncio.from_url(settings.redis_url, decode_responses=True)
+    arq_pool = await create_pool(RedisSettings.from_dsn(settings.redis_url))
 
     app.state.engine = engine
     app.state.session_maker = session_maker
     app.state.neo4j_driver = neo4j_driver
     app.state.redis_client = redis_client
+    app.state.arq_pool = arq_pool
 
     yield
 
+    await arq_pool.aclose()
     await engine.dispose()
     await neo4j_driver.close()
     await redis_client.aclose()
@@ -40,9 +49,16 @@ app = FastAPI(title="CodeIntelli API", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173"],
+    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+app.include_router(auth.router)
+app.include_router(ingestion.router)
+app.include_router(graph.router)
+app.include_router(pr_review.router)
+app.include_router(search.router)
 
 
 @app.get("/health")

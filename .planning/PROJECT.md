@@ -49,7 +49,7 @@ This is a portfolio project intended to demonstrate senior-level engineering acr
 - Graph DB: Neo4j (core data store)
 - Relational DB: PostgreSQL (metadata, users, jobs)
 - Cache: Redis (query cache, job status pub/sub)
-- AI/Agents: LangGraph + Claude API (claude-sonnet-4-6)
+- AI/Agents: LangGraph + Google Gemini (free tier; swapped from Claude 2026-08-04, see Key Decisions)
 - Auth: JWT-based
 - Infra: Docker Compose
 
@@ -76,7 +76,7 @@ This is a portfolio project intended to demonstrate senior-level engineering acr
 | LangGraph for agent orchestration | Native support for parallel agent spawning, SSE streaming, retry/timeout handling | — Pending |
 | Neo4j as primary code structure store | Graph DB maps naturally to code relationships; Cypher expressiveness for dependency queries | — Pending |
 | pgvector in PostgreSQL for embeddings | Avoids additional vector DB service; PostgreSQL already in stack for metadata | — Pending |
-| claude-sonnet-4-6 for all AI calls | Explicitly specified in user requirements | — Pending |
+| ~~claude-sonnet-4-6 for all AI calls~~ Gemini for PR review agents (2026-08-04) | Superseded: user opted for Gemini's free tier over Claude API spend for the Phase 5 agents; LangGraph is provider-agnostic so this is a contained swap. voyage-code-3 embeddings unaffected. | Confirmed |
 | Docker Compose for infra | Single-command startup for portfolio demos and local dev | — Pending |
 | D3.js force-directed graph | Most flexible for dynamic graph layouts; no abstraction hiding graph behavior | — Pending |
 

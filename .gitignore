@@ -38,6 +38,9 @@ node_modules/
 frontend/dist/
 frontend/.vite/
 .npm/
+*.tsbuildinfo
+frontend/vite.config.js
+frontend/vite.config.d.ts
 
 # --- Docker ---
 docker-compose.override.yml

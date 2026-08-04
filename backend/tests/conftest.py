@@ -1,0 +1,121 @@
+import asyncio
+from pathlib import Path
+
+import pytest
+import pytest_asyncio
+from httpx import ASGITransport, AsyncClient
+from neo4j import AsyncGraphDatabase
+from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
+
+from app.config import get_settings
+from app.main import app
+from app.models import Base
+
+
+class FakeArqPool:
+    def __init__(self):
+        self.calls = []
+
+    async def enqueue_job(self, function_name, **kwargs):
+        self.calls.append({"function": function_name, **kwargs})
+        return None
+
+    async def aclose(self):
+        pass
+
+
+@pytest.fixture(scope="session")
+def settings():
+    return get_settings()
+
+
+@pytest_asyncio.fixture
+async def async_engine(settings):
+    engine = create_async_engine(settings.database_url, pool_pre_ping=True)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+        table_names = ", ".join(t.name for t in Base.metadata.sorted_tables)
+        if table_names:
+            from sqlalchemy import text
+
+            await conn.execute(text(f"TRUNCATE TABLE {table_names} CASCADE"))
+    yield engine
+    await engine.dispose()
+
+
+@pytest_asyncio.fixture
+async def async_session(async_engine):
+    session_maker = async_sessionmaker(async_engine, expire_on_commit=False)
+    async with session_maker() as session:
+        yield session
+
+
+@pytest_asyncio.fixture
+async def neo4j_driver(settings):
+    driver = AsyncGraphDatabase.driver(
+        settings.neo4j_uri, auth=(settings.neo4j_user, settings.neo4j_password)
+    )
+    yield driver
+    await driver.close()
+
+
+@pytest_asyncio.fixture
+async def redis_client(settings):
+    import redis.asyncio
+
+    client = redis.asyncio.from_url(settings.redis_url, decode_responses=True)
+    # Scope the flush to the graph query cache namespace only — this Redis
+    # instance is shared with ARQ's job queue and ingestion pub/sub, which
+    # must not be disturbed by test setup.
+    keys = [key async for key in client.scan_iter("graph:*")]
+    if keys:
+        await client.delete(*keys)
+    yield client
+    await client.aclose()
+
+
+@pytest_asyncio.fixture
+async def fake_arq_pool():
+    return FakeArqPool()
+
+
+@pytest_asyncio.fixture
+async def app_client(async_engine, fake_arq_pool, redis_client, neo4j_driver):
+    session_maker = async_sessionmaker(async_engine, expire_on_commit=False)
+    app.state.session_maker = session_maker
+    app.state.arq_pool = fake_arq_pool
+    app.state.redis_client = redis_client
+    app.state.neo4j_driver = neo4j_driver
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        yield client
+
+
+@pytest_asyncio.fixture
+async def auth_headers(app_client):
+    resp = await app_client.post(
+        "/api/auth/register", json={"email": "tester@example.com", "password": "testpass123"}
+    )
+    assert resp.status_code == 201, resp.text
+    token = resp.json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest_asyncio.fixture
+async def authed_client(app_client, auth_headers):
+    app_client.headers.update(auth_headers)
+    return app_client
+
+
+@pytest.fixture
+def local_git_repo(tmp_path):
+    from git import Repo
+
+    repo_dir = tmp_path / "sample_repo"
+    repo_dir.mkdir()
+    (repo_dir / "main.py").write_text("def hello():\n    return 'hi'\n")
+    repo = Repo.init(repo_dir)
+    repo.index.add(["main.py"])
+    repo.index.commit("initial commit")
+    return repo_dir

@@ -90,11 +90,27 @@ A production-grade portfolio project that ingests GitHub repositories, models th
 
 # Run three agents in parallel, then synthesize
 
-#### Claude API (LLM)
+#### Gemini API (LLM) — DEVIATION from original Claude-based plan
+
+> **2026-08-04 decision**: PR review agents (Phase 5) use Google Gemini instead of
+> Claude. Reason: user chose Gemini's free tier to avoid Claude API spend on this
+> portfolio project. LangGraph is provider-agnostic so this is a contained swap —
+> only the agent LLM calls are affected. voyage-code-3 embeddings (Phase 2/6) are
+> unrelated and unchanged (Claude has no embeddings API regardless).
+
+| Technology | Version | Purpose | Why |
+|------------|---------|---------|-----|
+| langchain-google-genai | latest | Gemini LLM client | `ChatGoogleGenerativeAI` for async LLM calls via LangChain's provider-agnostic interface, used inside LangGraph agent nodes |
+| google-genai | latest | Gemini SDK | Underlying client `langchain-google-genai` wraps |
+
+<details>
+<summary>Original plan (superseded, kept for history)</summary>
 
 | Technology | Version | Purpose | Why |
 |------------|---------|---------|-----|
 | anthropic | >=0.40 | Claude API client | `AsyncAnthropic` for async LLM calls; streaming support |
+
+</details>
 
 #### Voyage AI (Embeddings)
 

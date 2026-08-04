@@ -2,16 +2,16 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-current_phase: 2
+current_phase: 7
 current_plan: 1
-status: in_progress
-last_updated: "2026-07-20T00:00:00.000Z"
+status: complete
+last_updated: "2026-08-04T00:00:00.000Z"
 progress:
   total_phases: 7
-  completed_phases: 1
-  total_plans: 4
-  completed_plans: 4
-  percent: 14
+  completed_phases: 7
+  total_plans: 14
+  completed_plans: 14
+  percent: 100
 ---
 
 # Project State: Codebase Intelligence Platform (CodeIntelli)
@@ -39,14 +39,14 @@ progress:
 
 | Field | Value |
 |-------|-------|
-| Current phase | 2 |
+| Current phase | 7 (complete) |
 | Current plan | 1 |
-| Phase status | Planning needed |
-| Overall progress | 1/7 phases complete |
+| Phase status | Complete |
+| Overall progress | 7/7 phases complete — v1.0 milestone done |
 
 ```
-Progress: [###                 ] 14%
-Phase 1 [✓✓] Phase 2 [--] Phase 3 [--] Phase 4 [--] Phase 5 [--] Phase 6 [--] Phase 7 [--]
+Progress: [####################] 100%
+Phase 1 [✓✓] Phase 2 [✓✓] Phase 3 [✓✓] Phase 4 [✓✓] Phase 5 [✓✓] Phase 6 [✓✓] Phase 7 [✓✓]
 ```
 
 ---
@@ -118,6 +118,12 @@ None currently.
 | Phase | Name | Completed | Plans |
 |-------|------|-----------|-------|
 | 1 | Infrastructure Foundation | 2026-07-20 | 4/4 |
+| 2 | Ingestion Pipeline | 2026-08-04 | 5/5 |
+| 3 | Graph Query API + Auth | 2026-08-04 | 1/1 |
+| 4 | D3.js Graph Visualizer | 2026-08-04 | 1/1 |
+| 5 | LangGraph PR Review Pipeline | 2026-08-04 | 1/1 |
+| 6 | Semantic Code Search | 2026-08-04 | 1/1 |
+| 7 | Testing + Documentation | 2026-08-04 | 1/1 |
 
 ### Phase Transition Log
 
@@ -126,10 +132,23 @@ None currently.
 | 2026-06-29 | Project initialized; ROADMAP.md, STATE.md, REQUIREMENTS.md created |
 | 2026-06-29 | Phase 1 plans created and execution began |
 | 2026-07-20 | Phase 1 human-verify checkpoint approved — all 6 services healthy; Phase 1 complete |
+| 2026-08-04 | Phase 2 executed directly (GSD plugin unavailable this session) — ARQ job spine, tree-sitter parser, Neo4j graph writer, voyage-code-3 embeddings, SSE + frontend all built and verified end-to-end against real Docker services (27/27 backend tests, real repo ingested: 9 files, real graph nodes/edges, real 1024-dim embeddings) |
+| 2026-08-04 | Fixed pre-existing host port conflict: native Windows Postgres service also listens on 5432, collided with docker-compose's postgres mapping. Remapped host port to 5433 (container-internal port and inter-container DATABASE_URL unaffected) |
+| 2026-08-04 | Phase 3 executed directly: users table + bcrypt (not passlib — passlib 1.7.4 is broken against bcrypt>=4.1, verified failure, switched to bcrypt directly) + JWT access/refresh tokens (refresh as httpOnly cookie, access token React-memory-only per AUTH-03), /api/graph/{dependencies,callers,hotspots,orphans} all Redis-cached with real query_time_ms (verified 97ms cold vs 0.4ms cache-hit against real Neo4j data), Inter+JetBrains Mono fonts wired in. All verified end-to-end in-browser: register/login persists across page reload via cookie refresh, ingestion + SSE progress work with Bearer auth, unauthenticated requests get real 401s. 46/46 backend tests pass in-container. Neo4j hotspots query needed COUNT{} instead of size() — size() over pattern expressions was removed in the newer Neo4j version bundled in neo4j:5-community. |
+
+| 2026-08-04 | Phase 4 executed directly: added GET /api/graph/repos and GET /api/graph/full (new — not in original GRAPH-01..08 list, but required for VIZ-01; same Redis-cache + query_time_ms pattern). Built react-router + collapsible 240px/64px sidebar shell (UI-04), a dual-mode D3 force graph (SVG under 300 nodes, canvas above — real canvas path exercised live: requests repo produced 1111 nodes/1535 edges and rendered+click-hit-tested correctly on canvas), node click panel with real dependencies/callers via the Phase 3 endpoints, live search-fade filter, and a hotspots toggle. Also fixed a real bug surfaced by manual testing: embed_and_store previously let a Voyage AI rate-limit/API error abort the whole ingestion job even though cloning/parsing/graph-writing had already succeeded — now it logs a warning and lets the job complete (embeddings are best-effort; the graph must stay usable regardless of the embedding provider's state). 49/49 backend tests pass. Note: manual verification is repeatedly disrupted because pytest's async_engine fixture TRUNCATEs the real shared Postgres (users/ingestion_jobs/code_embeddings) — running the test suite deletes any demo user/session created by hand. Not fixed (would need a separate test DB); just re-register when this happens during manual QA.
+
+| 2026-08-04 | Phase 5 executed directly, on Gemini instead of Claude (user decision, see PROJECT.md Key Decisions — free tier to avoid Claude spend on this portfolio project). Built: GitHub PR diff fetcher (SSRF-validated like ingestion), a 3-agent LangGraph pipeline via Send fan-out (Security + Code Quality call Gemini with `.with_structured_output()`; Dependency Impact runs real parameterized Cypher against the ingested graph — no LLM needed for "who calls this"), deterministic weighted-severity synthesis (no LLM guessing the risk score), retry/backoff on LLM calls, and a POST-based SSE endpoint (fetch+ReadableStream on the frontend, not EventSource, since POST body + Authorization header are required). Verified fully end-to-end against a real live PR (psf/requests#7586): real Gemini findings, real 99-caller dependency impact from the actual ingested graph, real weighted risk score, live terminal log + animated score + collapsible findings all rendering correctly in-browser. 59/59 backend tests pass, including one proving the `Annotated[list, operator.add]` reducer collects all 3 parallel agents' findings using a fake LLM (no key needed for that test). Also found and fixed a Redis test-isolation gap: the graph query cache (5-min TTL) isn't scoped per test, so a stale `graph:repos` cache entry from manual curl testing broke a test — fixed by flushing `graph:*` Redis keys in the `redis_client` fixture (scoped narrowly so it doesn't disturb ARQ's queue or ingestion pub/sub on the same Redis instance).
+
+| 2026-08-04 | Phase 6 executed directly: POST /api/search embeds the query with voyage-code-3 (input_type="query"), pulls a 50-candidate pool via pgvector cosine distance, cross-references those fqns against real Neo4j degree as a "graph proximity" signal, and RRF-fuses the two ranked lists (proven via a test where a low-vector-similarity-but-high-graph-degree result gets promoted above purely-vector-closer ones). Added a cosine-similarity floor (0.4) before RRF — pgvector KNN always returns its K nearest neighbors no matter how unrelated they are, so without a floor a nonsense query would still return "results"; this was caught and fixed via live testing, not assumed. Frontend: global CMD+K overlay (SearchOverlay, mounted once in AppShell) with a repo-scoped selector, highlight.js syntax highlighting, and a real empty state showing the exact query back. Verified fully live in-browser: real query "function that returns the answer" correctly ranked `get_answer`/`hmm` at the top; a nonsense query correctly hit the real "No matches found" empty state. 64/64 backend tests pass.
+
+Also hit and fixed a second real Voyage AI constraint during this phase: the free tier caps at both 3 RPM *and* 10K TPM, and the original BATCH_SIZE=128 could exceed 10K TPM in a single request — meaning retries alone couldn't help since the same oversized batch would 429 every time regardless of backoff. Fixed by reducing BATCH_SIZE to 20 and pacing batches at 21s apart (respecting the RPM limit too), plus added retry/backoff (4 attempts, 15s/30s/60s) for transient 429s. Confirmed working live: a 37-file repo that previously always 429'd on the first attempt now completes with real embeddings stored.
+
+| 2026-08-04 | Phase 7 complete: test floor was already cleared (64 tests vs. 50 required, all against real Postgres/Neo4j/Redis). Wrote README.md — ASCII architecture diagram, tech stack table, prerequisites, docker-compose setup, first-run walkthrough, and real curl examples (health/register/ingest/status/callers/search/pr-review) captured from live local runs, not fabricated. Also cleaned up a build-config side effect from Phase 1's tsconfig.node.json fix (removing `noEmit` there to fix a TS6310 project-reference error was correct, but it meant `tsc -b` started emitting `vite.config.js`/`.d.ts`/`.tsbuildinfo` into the repo root — added those to .gitignore and deleted the stray files). **v1.0 milestone complete: all 7 phases done.**
 
 ### Next Action
 
-Run `/gsd-plan-phase 2` to create the execution plan for Phase 2: Ingestion Pipeline.
+None — v1.0 is feature-complete. Live cloud deployment was explicitly scoped out earlier in this project (see PROJECT.md Out of Scope) and would be a new milestone if the user wants to pursue it later.
 
 ---
 

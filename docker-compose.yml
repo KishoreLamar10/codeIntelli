@@ -32,7 +32,10 @@ services:
   postgres:
     image: pgvector/pgvector:pg16
     ports:
-      - "5432:5432"
+      # Host port 5433 (not 5432): avoids colliding with a natively-installed
+      # PostgreSQL service on the host. Container-internal port stays 5432,
+      # so DATABASE_URL's "postgres:5432" (container-to-container) is unaffected.
+      - "5433:5432"
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
