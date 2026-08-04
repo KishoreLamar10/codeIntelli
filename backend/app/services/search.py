@@ -35,11 +35,18 @@ def _snippet_from_chunk(chunk_text: str) -> str:
     return lines[2] if len(lines) > 2 else chunk_text
 
 
-async def _job_ids_for_repo(session_maker, repo_fqn: str) -> list[str]:
+async def _job_ids_for_owner_repo(
+    session_maker, owner_id: str, repo_fqn: Optional[str]
+) -> Optional[list[str]]:
+    """None means "no repo restriction" (still owner-scoped via the column
+    filter in search_code). A repo_fqn narrows to that repo's job ids among
+    ones this owner actually completed themselves."""
+    if repo_fqn is None:
+        return None
     async with session_maker() as session:
         result = await session.execute(
             select(IngestionJob.id, IngestionJob.github_url).where(
-                IngestionJob.status == JobStatus.complete.value
+                IngestionJob.owner_id == owner_id, IngestionJob.status == JobStatus.complete.value
             )
         )
         return [job_id for job_id, url in result.all() if repo_fqn_from_url(url) == repo_fqn]
@@ -50,17 +57,18 @@ async def search_code(
     neo4j_driver: AsyncDriver,
     voyage_api_key: Optional[str],
     query: str,
+    owner_id: str,
     repo: Optional[str],
     limit: int = 10,
 ) -> list[dict]:
     if not voyage_api_key:
         raise ValueError("VOYAGE_API_KEY is not configured on the server")
 
-    job_ids: Optional[list[str]] = None
-    if repo:
-        job_ids = await _job_ids_for_repo(session_maker, repo)
-        if not job_ids:
-            return []
+    # Always scoped to this owner's own embeddings — repo, when given, only
+    # narrows further. Search must never see another user's ingested code.
+    job_ids = await _job_ids_for_owner_repo(session_maker, owner_id, repo)
+    if repo is not None and not job_ids:
+        return []
 
     client = voyageai.AsyncClient(api_key=voyage_api_key)
     embed_result = await client.embed(
@@ -72,7 +80,7 @@ async def search_code(
         stmt = select(
             CodeEmbedding,
             CodeEmbedding.embedding.cosine_distance(query_vector).label("distance"),
-        )
+        ).where(CodeEmbedding.owner_id == owner_id)
         if job_ids is not None:
             stmt = stmt.where(CodeEmbedding.job_id.in_(job_ids))
         stmt = stmt.order_by("distance").limit(CANDIDATE_POOL_SIZE)

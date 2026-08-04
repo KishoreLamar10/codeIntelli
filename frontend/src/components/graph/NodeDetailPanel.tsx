@@ -11,11 +11,12 @@ import { NODE_COLORS } from './ForceGraph'
 interface NodeDetailPanelProps {
   node: GraphNode | null
   token: string
+  repo: string
   functionCountByFile: Record<string, number>
   onClose: () => void
 }
 
-export function NodeDetailPanel({ node, token, functionCountByFile, onClose }: NodeDetailPanelProps) {
+export function NodeDetailPanel({ node, token, repo, functionCountByFile, onClose }: NodeDetailPanelProps) {
   const [deps, setDeps] = useState<DependenciesResponse | null>(null)
   const [callers, setCallers] = useState<CallersResponse | null>(null)
   const [loading, setLoading] = useState(false);
@@ -34,13 +35,13 @@ export function NodeDetailPanel({ node, token, functionCountByFile, onClose }: N
       try {
         if (node!.type === 'File') {
           const data = await authedJson<DependenciesResponse>(
-            `/api/graph/dependencies?file=${encodeURIComponent(node!.label)}`,
+            `/api/graph/dependencies?file=${encodeURIComponent(node!.label)}&repo=${encodeURIComponent(repo)}`,
             token,
           )
           if (!cancelled) setDeps(data)
         } else if (node!.type === 'Function') {
           const data = await authedJson<CallersResponse>(
-            `/api/graph/callers?function=${encodeURIComponent(node!.id)}`,
+            `/api/graph/callers?function=${encodeURIComponent(node!.id)}&repo=${encodeURIComponent(repo)}`,
             token,
           )
           if (!cancelled) setCallers(data)
@@ -56,7 +57,7 @@ export function NodeDetailPanel({ node, token, functionCountByFile, onClose }: N
     return () => {
       cancelled = true
     }
-  }, [node, token])
+  }, [node, token, repo])
 
   return (
     <AnimatePresence>

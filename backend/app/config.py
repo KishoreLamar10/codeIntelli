@@ -17,6 +17,10 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-2.5-flash"
     voyage_api_key: Optional[str] = None
     github_token: Optional[str] = None
+    # True for any real deployment (HTTPS). Modern browsers treat "localhost"
+    # as a secure context and still send Secure cookies over plain HTTP to
+    # it, but set COOKIE_SECURE=false explicitly if your local setup needs it.
+    cookie_secure: bool = True
 
 
 @functools.lru_cache

@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, field_validator
 from sqlalchemy import select
 
+from app.config import get_settings
 from app.deps import get_current_user
 from app.models.user import User
 from app.services.auth import (
@@ -15,6 +16,8 @@ from app.services.auth import (
     hash_password,
     verify_password,
 )
+from app.services.data_lifecycle import delete_account
+from app.services.rate_limit import rate_limit_by_ip
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -61,13 +64,19 @@ def _set_refresh_cookie(response: Response, refresh_token: str) -> None:
         key=REFRESH_COOKIE_NAME,
         value=refresh_token,
         httponly=True,
+        secure=get_settings().cookie_secure,
         samesite="lax",
         max_age=int(REFRESH_TOKEN_TTL.total_seconds()),
         path="/api/auth",
     )
 
 
-@router.post("/register", status_code=201, response_model=TokenResponse)
+@router.post(
+    "/register",
+    status_code=201,
+    response_model=TokenResponse,
+    dependencies=[Depends(rate_limit_by_ip("register", limit=5, window_seconds=60))],
+)
 async def register(payload: RegisterRequest, request: Request, response: Response) -> TokenResponse:
     session_maker = request.app.state.session_maker
     async with session_maker() as session:
@@ -83,7 +92,11 @@ async def register(payload: RegisterRequest, request: Request, response: Respons
     return TokenResponse(access_token=create_access_token(user.id))
 
 
-@router.post("/login", response_model=TokenResponse)
+@router.post(
+    "/login",
+    response_model=TokenResponse,
+    dependencies=[Depends(rate_limit_by_ip("login", limit=10, window_seconds=60))],
+)
 async def login(payload: LoginRequest, request: Request, response: Response) -> TokenResponse:
     session_maker = request.app.state.session_maker
     async with session_maker() as session:
@@ -124,3 +137,13 @@ async def logout(response: Response) -> None:
 @router.get("/me", response_model=UserResponse)
 async def me(user: User = Depends(get_current_user)) -> UserResponse:
     return UserResponse(id=user.id, email=user.email)
+
+
+@router.delete("/me", status_code=204)
+async def delete_me(
+    request: Request, response: Response, user: User = Depends(get_current_user)
+) -> None:
+    """Deletes the account and every ingestion job / embedding it owns (and
+    the shared Neo4j subgraph for any repo this was the last owner of)."""
+    await delete_account(request.app.state.session_maker, request.app.state.neo4j_driver, user.id)
+    response.delete_cookie(REFRESH_COOKIE_NAME, path="/api/auth")

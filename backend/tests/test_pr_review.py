@@ -2,7 +2,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
+from app.models.ingestion import IngestionJob, JobStatus
 from app.services.ast_parser import ParsedFile, SymbolInfo
 from app.services.github_pr import PRDiff, PRFile, validate_pr_url
 from app.services.graph_writer import repo_fqn_from_url, write_repository_graph
@@ -58,7 +60,7 @@ async def test_call_structured_with_retry_retries_then_succeeds(monkeypatch):
 REPO_URL = "https://github.com/testorg/prreview"
 
 
-async def _seed_graph(neo4j_driver):
+async def _seed_graph(neo4j_driver, async_engine, owner_id: str):
     async with neo4j_driver.session(database="neo4j") as session:
         await session.run("MATCH (n) DETACH DELETE n")
 
@@ -79,9 +81,22 @@ async def _seed_graph(neo4j_driver):
     )
     await write_repository_graph(neo4j_driver, REPO_URL, [helper_file, main_file], [(run_fqn, helper_fqn)])
 
+    session_maker = async_sessionmaker(async_engine, expire_on_commit=False)
+    async with session_maker() as session:
+        async with session.begin():
+            session.add(
+                IngestionJob(
+                    id=f"job-{owner_id}",
+                    owner_id=owner_id,
+                    github_url=REPO_URL,
+                    status=JobStatus.complete.value,
+                )
+            )
+    return session_maker
 
-async def test_dependency_agent_finds_real_callers(neo4j_driver):
-    await _seed_graph(neo4j_driver)
+
+async def test_dependency_agent_finds_real_callers(neo4j_driver, async_engine, test_user_id):
+    session_maker = await _seed_graph(neo4j_driver, async_engine, test_user_id)
     state = {
         "pr_diff": PRDiff(
             owner="testorg",
@@ -94,19 +109,20 @@ async def test_dependency_agent_finds_real_callers(neo4j_driver):
             files=[PRFile(filename="pkg/helpers.py", status="modified", additions=1, deletions=1, patch="")],
         ),
         "repo_fqn": repo_fqn_from_url(REPO_URL),
+        "owner_id": test_user_id,
         "agent_results": [],
         "risk_score": 0,
         "per_agent_contribution": {},
     }
-    result = await dependency_agent(state, neo4j_driver=neo4j_driver)
+    result = await dependency_agent(state, neo4j_driver=neo4j_driver, session_maker=session_maker)
     agent_finding = result["agent_results"][0]
     assert agent_finding.agent == "dependency_impact"
     assert len(agent_finding.findings) == 1
     assert "main.run" in agent_finding.findings[0].description
 
 
-async def test_dependency_agent_reports_uningested_repo(neo4j_driver):
-    await _seed_graph(neo4j_driver)
+async def test_dependency_agent_reports_uningested_repo(neo4j_driver, async_engine, test_user_id):
+    session_maker = await _seed_graph(neo4j_driver, async_engine, test_user_id)
     state = {
         "pr_diff": PRDiff(
             owner="nope",
@@ -119,11 +135,40 @@ async def test_dependency_agent_reports_uningested_repo(neo4j_driver):
             files=[PRFile(filename="a.py", status="modified", additions=1, deletions=1, patch="")],
         ),
         "repo_fqn": "github.com/nope/notingested",
+        "owner_id": test_user_id,
         "agent_results": [],
         "risk_score": 0,
         "per_agent_contribution": {},
     }
-    result = await dependency_agent(state, neo4j_driver=neo4j_driver)
+    result = await dependency_agent(state, neo4j_driver=neo4j_driver, session_maker=session_maker)
+    agent_finding = result["agent_results"][0]
+    assert agent_finding.findings == []
+    assert "not been ingested" in agent_finding.summary
+
+
+async def test_dependency_agent_denies_repo_owned_by_someone_else(neo4j_driver, async_engine, test_user_id):
+    # Seeded as owned by a different user — same "not been ingested" message
+    # as a repo that doesn't exist at all, so this can't be used as an oracle
+    # for "did someone else ingest this repo".
+    session_maker = await _seed_graph(neo4j_driver, async_engine, owner_id="someone-else")
+    state = {
+        "pr_diff": PRDiff(
+            owner="testorg",
+            repo="prreview",
+            number=1,
+            title="x",
+            body="",
+            base_sha="a",
+            head_sha="b",
+            files=[PRFile(filename="pkg/helpers.py", status="modified", additions=1, deletions=1, patch="")],
+        ),
+        "repo_fqn": repo_fqn_from_url(REPO_URL),
+        "owner_id": test_user_id,
+        "agent_results": [],
+        "risk_score": 0,
+        "per_agent_contribution": {},
+    }
+    result = await dependency_agent(state, neo4j_driver=neo4j_driver, session_maker=session_maker)
     agent_finding = result["agent_results"][0]
     assert agent_finding.findings == []
     assert "not been ingested" in agent_finding.summary
@@ -159,10 +204,10 @@ async def test_synthesis_agent_computes_weighted_score():
     assert result["per_agent_contribution"] == {"security": 30, "code_quality": 10}
 
 
-async def test_reducer_collects_all_three_agents(neo4j_driver):
+async def test_reducer_collects_all_three_agents(neo4j_driver, async_engine, test_user_id):
     """Proves the Annotated[list, operator.add] reducer — all 3 agents' findings
     survive the parallel Send fan-out, not just the last one to finish."""
-    await _seed_graph(neo4j_driver)
+    session_maker = await _seed_graph(neo4j_driver, async_engine, test_user_id)
 
     fake_response = LLMFindingsResponse(
         findings=[
@@ -179,7 +224,7 @@ async def test_reducer_collects_all_three_agents(neo4j_driver):
         def with_structured_output(self, schema):
             return FakeStructured()
 
-    compiled = build_pr_review_graph(FakeLLM(), neo4j_driver)
+    compiled = build_pr_review_graph(FakeLLM(), neo4j_driver, session_maker)
     initial_state = {
         "pr_diff": PRDiff(
             owner="testorg",
@@ -192,6 +237,7 @@ async def test_reducer_collects_all_three_agents(neo4j_driver):
             files=[PRFile(filename="main.py", status="modified", additions=1, deletions=1, patch="+x")],
         ),
         "repo_fqn": repo_fqn_from_url(REPO_URL),
+        "owner_id": test_user_id,
         "agent_results": [],
         "risk_score": 0,
         "per_agent_contribution": {},

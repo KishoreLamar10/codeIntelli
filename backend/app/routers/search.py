@@ -6,6 +6,8 @@ from pydantic import BaseModel
 
 from app.config import get_settings
 from app.deps import get_current_user
+from app.models.user import User
+from app.services.rate_limit import rate_limit_by_user
 from app.services.search import search_code
 
 router = APIRouter(prefix="/api/search", tags=["search"], dependencies=[Depends(get_current_user)])
@@ -34,7 +36,11 @@ class SearchResponse(BaseModel):
 
 
 @router.post("", response_model=SearchResponse)
-async def search(payload: SearchRequest, request: Request) -> SearchResponse:
+async def search(
+    payload: SearchRequest,
+    request: Request,
+    user: User = Depends(rate_limit_by_user("search", limit=30, window_seconds=60)),
+) -> SearchResponse:
     settings = get_settings()
     start = time.monotonic()
 
@@ -44,6 +50,7 @@ async def search(payload: SearchRequest, request: Request) -> SearchResponse:
             neo4j_driver=request.app.state.neo4j_driver,
             voyage_api_key=settings.voyage_api_key,
             query=payload.query,
+            owner_id=user.id,
             repo=payload.repo,
             limit=10,
         )

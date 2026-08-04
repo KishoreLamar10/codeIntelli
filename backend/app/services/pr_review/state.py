@@ -33,6 +33,7 @@ class AgentFinding(BaseModel):
 class PRReviewState(TypedDict):
     pr_diff: PRDiff
     repo_fqn: Optional[str]
+    owner_id: str
     agent_results: Annotated[list[AgentFinding], operator.add]
     risk_score: int
     per_agent_contribution: dict[str, int]

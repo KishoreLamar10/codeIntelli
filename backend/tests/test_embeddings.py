@@ -36,7 +36,9 @@ async def test_missing_key_skips(caplog):
         symbols=[SymbolInfo(fqn="a.foo", file_path="a.py", node_type="function", start_line=1)],
     )
     with caplog.at_level(logging.WARNING):
-        result = await embed_and_store(session_maker=None, api_key=None, job_id="job-1", parsed_files=[pf])
+        result = await embed_and_store(
+            session_maker=None, api_key=None, job_id="job-1", owner_id="owner-1", parsed_files=[pf]
+        )
 
     assert result == 0
     assert any("VOYAGE_API_KEY missing" in r.message for r in caplog.records)
@@ -51,7 +53,14 @@ async def test_embedding_shape_stored(async_engine, monkeypatch):
 
     async with session_maker() as session:
         async with session.begin():
-            session.add(IngestionJob(id="job-2", github_url="https://github.com/a/b", status=JobStatus.embedding.value))
+            session.add(
+                IngestionJob(
+                    id="job-2",
+                    owner_id="owner-1",
+                    github_url="https://github.com/a/b",
+                    status=JobStatus.embedding.value,
+                )
+            )
 
     pf = ParsedFile(
         path="a.py",
@@ -71,7 +80,9 @@ async def test_embedding_shape_stored(async_engine, monkeypatch):
         lambda self, api_key: setattr(self, "client", fake_client),
     )
 
-    written = await embed_and_store(session_maker, api_key="fake-key", job_id="job-2", parsed_files=[pf])
+    written = await embed_and_store(
+        session_maker, api_key="fake-key", job_id="job-2", owner_id="owner-1", parsed_files=[pf]
+    )
     assert written == 1
 
     async with session_maker() as session:
@@ -99,7 +110,7 @@ async def test_embedding_api_failure_does_not_raise(caplog, monkeypatch):
     try:
         with caplog.at_level(logging.WARNING):
             result = await embed_and_store(
-                session_maker=None, api_key="fake-key", job_id="job-3", parsed_files=[pf]
+                session_maker=None, api_key="fake-key", job_id="job-3", owner_id="owner-1", parsed_files=[pf]
             )
     finally:
         ew.EmbeddingWriter.__init__ = original_init

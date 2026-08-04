@@ -11,7 +11,7 @@ from typing import Optional
 
 import voyageai
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import Integer, String, Text
+from sqlalchemy import Integer, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -36,11 +36,17 @@ class CodeEmbedding(Base):
     __tablename__ = "code_embeddings"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    fqn: Mapped[str] = mapped_column(String, unique=True, nullable=False)
+    fqn: Mapped[str] = mapped_column(String, nullable=False)
     file_path: Mapped[str] = mapped_column(String, nullable=False)
     chunk_text: Mapped[str] = mapped_column(Text, nullable=False)
     embedding: Mapped[list[float]] = mapped_column(Vector(EMBED_DIM), nullable=False)
     job_id: Mapped[str] = mapped_column(String, nullable=False)
+    # fqn is unique per-owner (not globally): two users ingesting the same
+    # public repo each get their own row, so one user re-ingesting never
+    # overwrites (and silently un-shares) another user's search access.
+    owner_id: Mapped[str] = mapped_column(String, nullable=False, index=True)
+
+    __table_args__ = (UniqueConstraint("fqn", "owner_id", name="uq_code_embeddings_fqn_owner"),)
 
 
 def _build_chunk_text(file_path: str, symbol: SymbolInfo) -> str:
@@ -59,7 +65,11 @@ class EmbeddingWriter:
 
 
 async def embed_and_store(
-    session_maker, api_key: Optional[str], job_id: str, parsed_files: list[ParsedFile]
+    session_maker,
+    api_key: Optional[str],
+    job_id: str,
+    owner_id: str,
+    parsed_files: list[ParsedFile],
 ) -> int:
     rows: list[tuple[str, str, str]] = []
     for pf in parsed_files:
@@ -129,9 +139,10 @@ async def embed_and_store(
                             chunk_text=chunk_text,
                             embedding=embedding,
                             job_id=job_id,
+                            owner_id=owner_id,
                         )
                         .on_conflict_do_update(
-                            index_elements=["fqn"],
+                            index_elements=["fqn", "owner_id"],
                             set_={
                                 "file_path": file_path,
                                 "chunk_text": chunk_text,

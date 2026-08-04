@@ -24,12 +24,15 @@ def _dispatch(state: PRReviewState) -> list[Send]:
     ]
 
 
-def build_pr_review_graph(llm: BaseChatModel, neo4j_driver: AsyncDriver):
+def build_pr_review_graph(llm: BaseChatModel, neo4j_driver: AsyncDriver, session_maker):
     graph = StateGraph(PRReviewState)
 
     graph.add_node("security_agent", functools.partial(security_agent, llm=llm))
     graph.add_node("quality_agent", functools.partial(quality_agent, llm=llm))
-    graph.add_node("dependency_agent", functools.partial(dependency_agent, neo4j_driver=neo4j_driver))
+    graph.add_node(
+        "dependency_agent",
+        functools.partial(dependency_agent, neo4j_driver=neo4j_driver, session_maker=session_maker),
+    )
     graph.add_node("synthesis_agent", synthesis_agent)
 
     graph.add_conditional_edges(

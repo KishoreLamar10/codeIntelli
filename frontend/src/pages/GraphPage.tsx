@@ -68,9 +68,12 @@ export function GraphPage() {
       setHotspotIds(new Set())
       return
     }
-    if (!token) return
+    if (!token || !selectedRepo) return
     try {
-      const data = await authedJson<HotspotsResponse>('/api/graph/hotspots', token)
+      const data = await authedJson<HotspotsResponse>(
+        `/api/graph/hotspots?repo=${encodeURIComponent(selectedRepo)}`,
+        token,
+      )
       setHotspotIds(new Set(data.hotspots.map((h) => h.id)))
       setHotspotsOn(true)
     } catch (err) {
@@ -204,10 +207,11 @@ export function GraphPage() {
         )}
       </div>
 
-      {token && (
+      {token && selectedRepo && (
         <NodeDetailPanel
           node={selectedNode}
           token={token}
+          repo={selectedRepo}
           functionCountByFile={functionCountByFile}
           onClose={() => setSelectedNode(null)}
         />

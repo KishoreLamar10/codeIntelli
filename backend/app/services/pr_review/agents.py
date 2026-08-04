@@ -14,6 +14,7 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from neo4j import AsyncDriver
 from pydantic import BaseModel
 
+from app.services.access import has_repo_access
 from app.services.github_pr import PRDiff
 from app.services.pr_review.state import AgentFinding, Finding, PRReviewState
 
@@ -120,55 +121,53 @@ async def quality_agent(state: PRReviewState, *, llm: BaseChatModel) -> dict:
     }
 
 
-async def dependency_agent(state: PRReviewState, *, neo4j_driver: AsyncDriver) -> dict:
+async def dependency_agent(state: PRReviewState, *, neo4j_driver: AsyncDriver, session_maker) -> dict:
     pr = state["pr_diff"]
     repo_fqn = state.get("repo_fqn")
-    findings: list[Finding] = []
+    owner_id = state["owner_id"]
 
-    if repo_fqn:
-        async with neo4j_driver.session(database="neo4j") as session:
-            repo_check = await session.run(
-                "MATCH (r:Repository {fqn: $repo}) RETURN r.fqn AS fqn", repo=repo_fqn
-            )
-            repo_exists = await repo_check.single() is not None
-
-            if repo_exists:
-                for f in pr.files:
-                    result = await session.run(
-                        """
-                        MATCH (repo:Repository {fqn: $repo})-[:CONTAINS]->(file:File {path: $path})
-                        OPTIONAL MATCH (file)-[:DEFINES]->(sym:Function)<-[:CALLS]-(caller:Function)
-                        RETURN DISTINCT caller.fqn AS fqn
-                        """,
-                        repo=repo_fqn,
-                        path=f.filename,
-                    )
-                    callers = [r["fqn"] async for r in result if r["fqn"] is not None]
-                    if callers:
-                        findings.append(
-                            Finding(
-                                severity="warning" if len(callers) > 3 else "info",
-                                title=f"{f.filename} has {len(callers)} real caller(s) in the ingested graph",
-                                description="This change may affect: " + ", ".join(callers[:10]),
-                                file_path=f.filename,
-                                fix_suggestion="Review these callers to confirm they still hold after this change.",
-                            )
-                        )
-            else:
-                summary = (
-                    f"Repository {pr.owner}/{pr.repo} has not been ingested — "
-                    "dependency impact analysis needs a real graph to query, so none is available."
-                )
-                return {
-                    "agent_results": [
-                        AgentFinding(agent="dependency_impact", findings=[], summary=summary)
-                    ]
-                }
-    else:
+    if not repo_fqn:
         summary = "No ingested repository matched this PR — dependency impact analysis unavailable."
         return {
             "agent_results": [AgentFinding(agent="dependency_impact", findings=[], summary=summary)]
         }
+
+    # Same message whether the repo was never ingested at all, or was
+    # ingested by someone else — the two cases must be indistinguishable
+    # from the caller's side, or this becomes an oracle for "who else has
+    # ingested this repo".
+    if not await has_repo_access(session_maker, owner_id, repo_fqn):
+        summary = (
+            f"Repository {pr.owner}/{pr.repo} has not been ingested — "
+            "dependency impact analysis needs a real graph to query, so none is available."
+        )
+        return {
+            "agent_results": [AgentFinding(agent="dependency_impact", findings=[], summary=summary)]
+        }
+
+    findings: list[Finding] = []
+    async with neo4j_driver.session(database="neo4j") as session:
+        for f in pr.files:
+            result = await session.run(
+                """
+                MATCH (repo:Repository {fqn: $repo})-[:CONTAINS]->(file:File {path: $path})
+                OPTIONAL MATCH (file)-[:DEFINES]->(sym:Function)<-[:CALLS]-(caller:Function)
+                RETURN DISTINCT caller.fqn AS fqn
+                """,
+                repo=repo_fqn,
+                path=f.filename,
+            )
+            callers = [r["fqn"] async for r in result if r["fqn"] is not None]
+            if callers:
+                findings.append(
+                    Finding(
+                        severity="warning" if len(callers) > 3 else "info",
+                        title=f"{f.filename} has {len(callers)} real caller(s) in the ingested graph",
+                        description="This change may affect: " + ", ".join(callers[:10]),
+                        file_path=f.filename,
+                        fix_suggestion="Review these callers to confirm they still hold after this change.",
+                    )
+                )
 
     summary = (
         f"{len(findings)} changed file(s) have real dependents in the ingested graph."

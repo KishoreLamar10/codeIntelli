@@ -100,7 +100,14 @@ async def test_timing_logged(async_session, async_engine, caplog):
 
     async with session_maker() as session:
         async with session.begin():
-            session.add(IngestionJob(id=job_id, github_url="https://github.com/a/b", status=JobStatus.queued.value))
+            session.add(
+                IngestionJob(
+                    id=job_id,
+                    owner_id="owner-1",
+                    github_url="https://github.com/a/b",
+                    status=JobStatus.queued.value,
+                )
+            )
 
     fake_parsed = ([], {}, [])
 
@@ -120,7 +127,7 @@ async def test_timing_logged(async_session, async_engine, caplog):
          patch.object(graph_writer_module, "write_repository_graph", AsyncMock()), \
          patch.object(embedding_writer_module, "embed_and_store", AsyncMock()):
         with caplog.at_level("INFO"):
-            await worker.ingest_repo(ctx, job_id=job_id, github_url="https://github.com/a/b")
+            await worker.ingest_repo(ctx, job_id=job_id, github_url="https://github.com/a/b", owner_id="owner-1")
 
     assert any("elapsed_ms" in record.message for record in caplog.records)
 

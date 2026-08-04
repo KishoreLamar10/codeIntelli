@@ -1,6 +1,7 @@
 from unittest.mock import AsyncMock
 
 import pytest
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.models.ingestion import IngestionJob, JobStatus
 from app.services.embedding_writer import EMBED_DIM, CodeEmbedding
@@ -14,15 +15,15 @@ def _vector(second_component: float) -> list[float]:
     return v
 
 
-async def _seed(async_engine, neo4j_driver):
-    from sqlalchemy.ext.asyncio import async_sessionmaker
-
+async def _seed(async_engine, neo4j_driver, owner_id: str, job_id: str = "job-search"):
     session_maker = async_sessionmaker(async_engine, expire_on_commit=False)
 
     async with session_maker() as session:
         async with session.begin():
             session.add(
-                IngestionJob(id="job-search", github_url="https://github.com/a/b", status=JobStatus.complete.value)
+                IngestionJob(
+                    id=job_id, owner_id=owner_id, github_url="https://github.com/a/b", status=JobStatus.complete.value
+                )
             )
         await session.commit()
 
@@ -41,7 +42,8 @@ async def _seed(async_engine, neo4j_driver):
                         file_path=path,
                         chunk_text=f"{path}\n{fqn}\ndef {fqn.split('.')[-1]}(): pass",
                         embedding=vec,
-                        job_id="job-search",
+                        job_id=job_id,
+                        owner_id=owner_id,
                     )
                 )
 
@@ -63,18 +65,29 @@ async def _seed(async_engine, neo4j_driver):
     return session_maker
 
 
-async def test_hybrid_rrf_reorders_vs_pure_vector_similarity(async_engine, neo4j_driver, monkeypatch):
-    session_maker = await _seed(async_engine, neo4j_driver)
-
+def _fake_client(vector):
     class FakeEmbedResult:
-        embeddings = [_vector(0.0)]  # query vector == e1, closest to mod.a
+        embeddings = [vector]
 
     fake_client = AsyncMock()
     fake_client.embed = AsyncMock(return_value=FakeEmbedResult())
-    monkeypatch.setattr("app.services.search.voyageai.AsyncClient", lambda api_key: fake_client)
+    return fake_client
+
+
+async def test_hybrid_rrf_reorders_vs_pure_vector_similarity(async_engine, neo4j_driver, monkeypatch, test_user_id):
+    session_maker = await _seed(async_engine, neo4j_driver, test_user_id)
+    monkeypatch.setattr(
+        "app.services.search.voyageai.AsyncClient", lambda api_key: _fake_client(_vector(0.0))
+    )
 
     results = await search_code(
-        session_maker, neo4j_driver, voyage_api_key="fake-key", query="anything", repo=None, limit=10
+        session_maker,
+        neo4j_driver,
+        voyage_api_key="fake-key",
+        query="anything",
+        owner_id=test_user_id,
+        repo=None,
+        limit=10,
     )
 
     pure_vector_order = [r["fqn"] for r in sorted(results, key=lambda r: -r["similarity"])]
@@ -87,32 +100,52 @@ async def test_hybrid_rrf_reorders_vs_pure_vector_similarity(async_engine, neo4j
     assert rrf_order.index("mod.d") < rrf_order.index("mod.b")
 
 
-async def test_dissimilar_query_returns_no_results(async_engine, neo4j_driver, monkeypatch):
+async def test_dissimilar_query_returns_no_results(async_engine, neo4j_driver, monkeypatch, test_user_id):
     """pgvector KNN always returns its K nearest neighbors regardless of how
     dissimilar they are — an orthogonal query vector must still come back
     empty, not as fake 'closest of a bad bunch' results (SRCH-08)."""
-    session_maker = await _seed(async_engine, neo4j_driver)
+    session_maker = await _seed(async_engine, neo4j_driver, test_user_id)
 
     orthogonal = [0.0] * EMBED_DIM
     orthogonal[500] = 1.0  # orthogonal to all seeded vectors (which live in dims 0-1)
-
-    class FakeEmbedResult:
-        embeddings = [orthogonal]
-
-    fake_client = AsyncMock()
-    fake_client.embed = AsyncMock(return_value=FakeEmbedResult())
-    monkeypatch.setattr("app.services.search.voyageai.AsyncClient", lambda api_key: fake_client)
+    monkeypatch.setattr("app.services.search.voyageai.AsyncClient", lambda api_key: _fake_client(orthogonal))
 
     results = await search_code(
-        session_maker, neo4j_driver, voyage_api_key="fake-key", query="unrelated", repo=None, limit=10
+        session_maker,
+        neo4j_driver,
+        voyage_api_key="fake-key",
+        query="unrelated",
+        owner_id=test_user_id,
+        repo=None,
+        limit=10,
     )
     assert results == []
 
 
-async def test_search_missing_key_raises(async_engine, neo4j_driver):
-    session_maker = await _seed(async_engine, neo4j_driver)
+async def test_search_never_returns_another_owners_embeddings(async_engine, neo4j_driver, monkeypatch, test_user_id):
+    session_maker = await _seed(async_engine, neo4j_driver, owner_id="someone-else", job_id="job-other")
+    monkeypatch.setattr(
+        "app.services.search.voyageai.AsyncClient", lambda api_key: _fake_client(_vector(0.0))
+    )
+
+    results = await search_code(
+        session_maker,
+        neo4j_driver,
+        voyage_api_key="fake-key",
+        query="anything",
+        owner_id=test_user_id,
+        repo=None,
+        limit=10,
+    )
+    assert results == []
+
+
+async def test_search_missing_key_raises(async_engine, neo4j_driver, test_user_id):
+    session_maker = await _seed(async_engine, neo4j_driver, test_user_id)
     with pytest.raises(ValueError, match="VOYAGE_API_KEY"):
-        await search_code(session_maker, neo4j_driver, voyage_api_key=None, query="q", repo=None)
+        await search_code(
+            session_maker, neo4j_driver, voyage_api_key=None, query="q", owner_id=test_user_id, repo=None
+        )
 
 
 async def test_search_endpoint_requires_auth(app_client):
@@ -120,15 +153,13 @@ async def test_search_endpoint_requires_auth(app_client):
     assert resp.status_code == 401
 
 
-async def test_search_endpoint_returns_real_results(authed_client, async_engine, neo4j_driver, monkeypatch):
-    await _seed(async_engine, neo4j_driver)
-
-    class FakeEmbedResult:
-        embeddings = [_vector(0.0)]
-
-    fake_client = AsyncMock()
-    fake_client.embed = AsyncMock(return_value=FakeEmbedResult())
-    monkeypatch.setattr("app.services.search.voyageai.AsyncClient", lambda api_key: fake_client)
+async def test_search_endpoint_returns_real_results(
+    authed_client, async_engine, neo4j_driver, monkeypatch, test_user_id
+):
+    await _seed(async_engine, neo4j_driver, test_user_id)
+    monkeypatch.setattr(
+        "app.services.search.voyageai.AsyncClient", lambda api_key: _fake_client(_vector(0.0))
+    )
 
     resp = await authed_client.post("/api/search", json={"query": "find something"})
     assert resp.status_code == 200

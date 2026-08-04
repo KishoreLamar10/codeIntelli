@@ -123,7 +123,7 @@ def _cleanup_repo(path: Path) -> None:
     shutil.rmtree(path, ignore_errors=True)
 
 
-async def ingest_repo(ctx: dict, *, job_id: str, github_url: str) -> None:
+async def ingest_repo(ctx: dict, *, job_id: str, github_url: str, owner_id: str) -> None:
     settings = get_settings()
     start = time.monotonic()
     repo_path: Optional[Path] = None
@@ -150,7 +150,9 @@ async def ingest_repo(ctx: dict, *, job_id: str, github_url: str) -> None:
         await _set_status(ctx, job_id, JobStatus.embedding.value)
         from app.services.embedding_writer import embed_and_store
 
-        await embed_and_store(ctx["session_maker"], settings.voyage_api_key, job_id, parsed_files)
+        await embed_and_store(
+            ctx["session_maker"], settings.voyage_api_key, job_id, owner_id, parsed_files
+        )
 
         elapsed_ms = int((time.monotonic() - start) * 1000)
         file_count = len(parsed_files)

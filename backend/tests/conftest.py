@@ -64,10 +64,14 @@ async def redis_client(settings):
     import redis.asyncio
 
     client = redis.asyncio.from_url(settings.redis_url, decode_responses=True)
-    # Scope the flush to the graph query cache namespace only — this Redis
-    # instance is shared with ARQ's job queue and ingestion pub/sub, which
-    # must not be disturbed by test setup.
+    # Scope the flush to the graph query cache + rate limit counters only —
+    # this Redis instance is shared with ARQ's job queue and ingestion
+    # pub/sub, which must not be disturbed by test setup. Rate limit keys
+    # must be cleared per-test since ASGITransport requests all share the
+    # same "unknown" client IP, so counters would otherwise accumulate
+    # across the whole suite instead of resetting per test.
     keys = [key async for key in client.scan_iter("graph:*")]
+    keys += [key async for key in client.scan_iter("ratelimit:*")]
     if keys:
         await client.delete(*keys)
     yield client
@@ -106,6 +110,14 @@ async def auth_headers(app_client):
 async def authed_client(app_client, auth_headers):
     app_client.headers.update(auth_headers)
     return app_client
+
+
+@pytest.fixture
+def test_user_id(auth_headers):
+    from app.services.auth import decode_token
+
+    token = auth_headers["Authorization"].removeprefix("Bearer ")
+    return decode_token(token, expected_type="access")
 
 
 @pytest.fixture

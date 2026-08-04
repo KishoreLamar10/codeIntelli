@@ -10,6 +10,9 @@ from sqlalchemy import select
 
 from app.deps import get_current_user
 from app.models.ingestion import IngestionJob, JobStatus
+from app.models.user import User
+from app.services.data_lifecycle import delete_owned_repo
+from app.services.rate_limit import rate_limit_by_user
 
 router = APIRouter(prefix="/api/ingest", tags=["ingestion"], dependencies=[Depends(get_current_user)])
 
@@ -44,8 +47,31 @@ def validate_github_url(url: str) -> str:
     return normalized
 
 
+async def get_owned_job(
+    job_id: str, request: Request, user: User = Depends(get_current_user)
+) -> IngestionJob:
+    """FastAPI dependency (not called from inside the SSE generator): raising
+    HTTPException from inside an async-generator endpoint doesn't cleanly
+    become an HTTP error response through the SSE machinery — it has to
+    happen in a dependency, which runs and can fail before the generator
+    (and the SSE response) ever starts."""
+    async with request.app.state.session_maker() as session:
+        result = await session.execute(select(IngestionJob).where(IngestionJob.id == job_id))
+        job = result.scalar_one_or_none()
+
+    # 404 (not 403) for both "doesn't exist" and "not yours" — a 403 would
+    # let a caller enumerate other users' job ids by distinguishing the two.
+    if job is None or job.owner_id != user.id:
+        raise HTTPException(status_code=404, detail="job not found")
+    return job
+
+
 @router.post("", status_code=202, response_model=IngestResponse)
-async def post_ingest(payload: IngestRequest, request: Request) -> IngestResponse:
+async def post_ingest(
+    payload: IngestRequest,
+    request: Request,
+    user: User = Depends(rate_limit_by_user("ingest", limit=10, window_seconds=60)),
+) -> IngestResponse:
     validated_url = validate_github_url(payload.github_url)
     job_id = str(uuid.uuid4())
 
@@ -53,26 +79,35 @@ async def post_ingest(payload: IngestRequest, request: Request) -> IngestRespons
     async with session_maker() as session:
         async with session.begin():
             session.add(
-                IngestionJob(id=job_id, github_url=validated_url, status=JobStatus.queued.value)
+                IngestionJob(
+                    id=job_id,
+                    owner_id=user.id,
+                    github_url=validated_url,
+                    status=JobStatus.queued.value,
+                )
             )
 
     await request.app.state.arq_pool.enqueue_job(
-        "ingest_repo", job_id=job_id, github_url=validated_url
+        "ingest_repo", job_id=job_id, github_url=validated_url, owner_id=user.id
     )
 
     return IngestResponse(job_id=job_id, status="queued")
 
 
+@router.delete("/repo", status_code=204)
+async def delete_repo(repo: str, request: Request, user: User = Depends(get_current_user)) -> None:
+    """Deletes the caller's own ingestion of `repo` (an owned repo_fqn from
+    /api/graph/repos) — their job records and embeddings, plus the shared
+    Neo4j subgraph if this was the last owner referencing it."""
+    deleted = await delete_owned_repo(
+        request.app.state.session_maker, request.app.state.neo4j_driver, user.id, repo
+    )
+    if not deleted:
+        raise HTTPException(status_code=404, detail="repo not found in your ingested repos")
+
+
 @router.get("/{job_id}/status")
-async def get_ingestion_status(job_id: str, request: Request):
-    session_maker = request.app.state.session_maker
-    async with session_maker() as session:
-        result = await session.execute(select(IngestionJob).where(IngestionJob.id == job_id))
-        job = result.scalar_one_or_none()
-
-    if job is None:
-        raise HTTPException(status_code=404, detail="job not found")
-
+async def get_ingestion_status(job: IngestionJob = Depends(get_owned_job)):
     return {
         "job_id": job.id,
         "status": job.status,
@@ -86,7 +121,9 @@ async def get_ingestion_status(job_id: str, request: Request):
 
 
 @router.get("/{job_id}/progress", response_class=EventSourceResponse)
-async def get_ingestion_progress(job_id: str, request: Request):
+async def get_ingestion_progress(
+    job_id: str, request: Request, job: IngestionJob = Depends(get_owned_job)
+):
     redis_client = request.app.state.redis_client
     pubsub = redis_client.pubsub()
     await pubsub.subscribe(f"ingest:progress:{job_id}")

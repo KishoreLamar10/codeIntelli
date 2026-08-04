@@ -17,10 +17,12 @@ from pydantic import BaseModel
 
 from app.config import get_settings
 from app.deps import get_current_user
+from app.models.user import User
 from app.services.github_pr import fetch_pr_diff, validate_pr_url
 from app.services.graph_writer import repo_fqn_from_url
 from app.services.pr_review.graph import build_pr_review_graph
 from app.services.pr_review.state import PRReviewState
+from app.services.rate_limit import rate_limit_by_user
 
 router = APIRouter(prefix="/api/pr-review", tags=["pr-review"], dependencies=[Depends(get_current_user)])
 logger = logging.getLogger(__name__)
@@ -35,7 +37,11 @@ def _sse(payload: dict) -> ServerSentEvent:
 
 
 @router.post("", response_class=EventSourceResponse)
-async def review_pr(payload: PRReviewRequest, request: Request):
+async def review_pr(
+    payload: PRReviewRequest,
+    request: Request,
+    user: User = Depends(rate_limit_by_user("pr-review", limit=5, window_seconds=60)),
+):
     settings = get_settings()
     start = time.monotonic()
 
@@ -64,11 +70,14 @@ async def review_pr(payload: PRReviewRequest, request: Request):
     llm = ChatGoogleGenerativeAI(
         model=settings.gemini_model, google_api_key=settings.gemini_api_key, temperature=0
     )
-    compiled = build_pr_review_graph(llm, request.app.state.neo4j_driver)
+    compiled = build_pr_review_graph(
+        llm, request.app.state.neo4j_driver, request.app.state.session_maker
+    )
 
     initial_state: PRReviewState = {
         "pr_diff": pr_diff,
         "repo_fqn": repo_fqn,
+        "owner_id": user.id,
         "agent_results": [],
         "risk_score": 0,
         "per_agent_contribution": {},
