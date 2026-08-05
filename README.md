@@ -307,6 +307,13 @@ frontend/
 - **Voyage AI free tier** is rate-limited enough that ingesting a large repo
   (100+ symbols) can take a couple of minutes purely on embedding backoff —
   a paid tier removes this entirely.
-- **Live cloud deployment** is out of scope for this build — the target is
-  `docker compose up` as a local/portfolio demo, not a hosted production
-  service.
+## Deploying live
+
+`docker compose up` is the local/demo path this README covers. For an
+actual hosted deployment:
+
+- **`DEPLOYMENT.md`** — Railway (paid, needed for Postgres/Neo4j/Redis
+  persistent volumes)
+- **`DEPLOYMENT_FREE.md`** — Render + Upstash + Neo4j AuraDB + Supabase
+  (no card required anywhere, with real tradeoffs — free-tier pausing/
+  sleeping — spelled out)

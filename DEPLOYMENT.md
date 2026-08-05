@@ -175,9 +175,5 @@ deployment as-is.
 - **Custom domains** — Railway's generated `*.up.railway.app` domains already
   have TLS; adding your own domain is an extra (optional) step in each
   service's Networking settings, not required for this to work.
-- **Genuinely free alternatives to Railway** — with no separate worker
-  process left to host, Render's free web-service tier (which has no
-  free background-worker plan — previously the actual blocker) becomes
-  viable, paired with Neo4j AuraDB Free, Supabase (free Postgres/pgvector),
-  and Upstash (free Redis). This guide doesn't cover that path; ask if you
-  want it written up.
+- **Genuinely free alternative to Railway** — see `DEPLOYMENT_FREE.md`
+  (Render + Upstash + Neo4j AuraDB + Supabase, no card required anywhere).
