@@ -61,6 +61,10 @@ jobs:
       # reason backend/.env sets this locally — see its comment).
       COOKIE_SECURE: "false"
       ALLOWED_ORIGINS: http://localhost:5173
+      # search_code() guards on this being non-empty before ever touching
+      # voyageai.AsyncClient — every test that exercises search monkeypatches
+      # that client itself, so this only needs to be non-empty, never real.
+      VOYAGE_API_KEY: ci-test-placeholder-not-a-real-key
 
     steps:
       - uses: actions/checkout@v4
