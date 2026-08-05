@@ -13,16 +13,20 @@ def _fake_voyage_client():
 
 
 async def test_login_rate_limited_after_limit_per_ip(app_client, redis_client):
-    await app_client.post(
-        "/api/auth/register", json={"email": "ratelimit1@example.com", "password": "testpass123"}
-    )
-
-    login_payload = {"email": "ratelimit1@example.com", "password": "wrong-password"}
-    for _ in range(10):
-        resp = await app_client.post("/api/auth/login", json=login_payload)
+    # A different nonexistent email each attempt: this test targets the
+    # per-IP burst limit specifically, not the per-email lockout (which
+    # would otherwise trip first at 5 failures against a single account).
+    for i in range(10):
+        resp = await app_client.post(
+            "/api/auth/login",
+            json={"email": f"ratelimit-noaccount-{i}@example.com", "password": "wrong-password"},
+        )
         assert resp.status_code == 401
 
-    resp = await app_client.post("/api/auth/login", json=login_payload)
+    resp = await app_client.post(
+        "/api/auth/login",
+        json={"email": "ratelimit-noaccount-overflow@example.com", "password": "wrong-password"},
+    )
     assert resp.status_code == 429
     assert "Retry-After" in resp.headers
 

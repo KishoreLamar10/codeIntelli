@@ -7,6 +7,8 @@ import { useAuth } from './context/AuthContext'
 import { DashboardPage } from './pages/DashboardPage'
 import { GraphPage } from './pages/GraphPage'
 import { PRReviewPage } from './pages/PRReviewPage'
+import { ResetPasswordPage } from './pages/ResetPasswordPage'
+import { VerifyEmailPage } from './pages/VerifyEmailPage'
 
 function AppShell() {
   const [collapsed, setCollapsed] = useState(false)
@@ -35,7 +37,7 @@ function AppShell() {
   )
 }
 
-export default function App() {
+function Gated() {
   const { user, token, loading } = useAuth()
 
   if (loading) {
@@ -54,9 +56,19 @@ export default function App() {
     )
   }
 
+  return <AppShell />
+}
+
+export default function App() {
   return (
     <BrowserRouter>
-      <AppShell />
+      <Routes>
+        {/* Public routes reached from emailed links — must work whether or
+            not the visitor is currently logged in. */}
+        <Route path="/verify" element={<VerifyEmailPage />} />
+        <Route path="/reset-password" element={<ResetPasswordPage />} />
+        <Route path="/*" element={<Gated />} />
+      </Routes>
     </BrowserRouter>
   )
 }

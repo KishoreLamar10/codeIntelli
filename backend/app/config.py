@@ -25,6 +25,12 @@ class Settings(BaseSettings):
     # Defaults to the local Vite dev server; production deployments must set
     # this to the real frontend origin(s) (e.g. https://codeintelli.up.railway.app).
     allowed_origins: str = "http://localhost:5173"
+    # Base URL used to build the verification/reset links sent in emails.
+    frontend_url: str = "http://localhost:5173"
+    # Resend (https://resend.com) API key — free tier, no card required.
+    # When unset, outbound emails are logged instead of sent (safe default
+    # for local dev/tests; the app stays fully functional either way).
+    resend_api_key: Optional[str] = None
 
     @property
     def allowed_origins_list(self) -> list[str]:

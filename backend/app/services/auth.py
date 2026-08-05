@@ -32,7 +32,7 @@ def verify_password(password: str, hashed: str) -> bool:
         return False
 
 
-def _create_token(user_id: str, token_type: Literal["access", "refresh"], ttl: timedelta) -> str:
+def _create_token(user_id: str, token_type: Literal["access", "refresh"], ttl: timedelta, jti: str) -> str:
     settings = get_settings()
     now = datetime.now(timezone.utc)
     payload = {
@@ -40,21 +40,25 @@ def _create_token(user_id: str, token_type: Literal["access", "refresh"], ttl: t
         "type": token_type,
         "iat": now,
         "exp": now + ttl,
-        "jti": str(uuid.uuid4()),
+        "jti": jti,
     }
     return jwt.encode(payload, settings.jwt_secret, algorithm=JWT_ALGORITHM)
 
 
 def create_access_token(user_id: str) -> str:
-    return _create_token(user_id, "access", ACCESS_TOKEN_TTL)
+    return _create_token(user_id, "access", ACCESS_TOKEN_TTL, jti=str(uuid.uuid4()))
 
 
-def create_refresh_token(user_id: str) -> str:
-    return _create_token(user_id, "refresh", REFRESH_TOKEN_TTL)
+def create_refresh_token(user_id: str) -> tuple[str, str]:
+    """Returns (token, jti). Callers record the jti server-side (see
+    app.services.sessions) so a specific refresh token can be revoked on
+    logout — a JWT's own signature/expiry can't be invalidated early."""
+    jti = str(uuid.uuid4())
+    token = _create_token(user_id, "refresh", REFRESH_TOKEN_TTL, jti=jti)
+    return token, jti
 
 
-def decode_token(token: str, expected_type: Literal["access", "refresh"]) -> Optional[str]:
-    """Returns the user_id (sub) if the token is valid and of the expected type, else None."""
+def _decode_payload(token: str, expected_type: Literal["access", "refresh"]) -> Optional[dict]:
     settings = get_settings()
     try:
         payload = jwt.decode(token, settings.jwt_secret, algorithms=[JWT_ALGORITHM])
@@ -62,4 +66,15 @@ def decode_token(token: str, expected_type: Literal["access", "refresh"]) -> Opt
         return None
     if payload.get("type") != expected_type:
         return None
-    return payload.get("sub")
+    return payload
+
+
+def decode_token(token: str, expected_type: Literal["access", "refresh"]) -> Optional[str]:
+    """Returns the user_id (sub) if the token is valid and of the expected type, else None."""
+    payload = _decode_payload(token, expected_type)
+    return payload.get("sub") if payload else None
+
+
+def decode_refresh_token_jti(token: str) -> Optional[str]:
+    payload = _decode_payload(token, "refresh")
+    return payload.get("jti") if payload else None

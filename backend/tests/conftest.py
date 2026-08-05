@@ -73,6 +73,11 @@ async def redis_client(settings):
     keys = [key async for key in client.scan_iter("graph:*")]
     keys += [key async for key in client.scan_iter("ratelimit:*")]
     keys += [key async for key in client.scan_iter("quota:*")]
+    keys += [key async for key in client.scan_iter("session:*")]
+    keys += [key async for key in client.scan_iter("user_sessions:*")]
+    keys += [key async for key in client.scan_iter("lockout:*")]
+    keys += [key async for key in client.scan_iter("verify:*")]
+    keys += [key async for key in client.scan_iter("pwreset:*")]
     if keys:
         await client.delete(*keys)
     yield client
