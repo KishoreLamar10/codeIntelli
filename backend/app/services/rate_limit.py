@@ -50,3 +50,23 @@ def rate_limit_by_user(prefix: str, limit: int, window_seconds: int):
         return user
 
     return dependency
+
+
+def gated_user(prefix: str, *, burst_limit: int, burst_window_seconds: int, daily_limit: int):
+    """Burst rate limit + a 24h cost quota, both keyed by user id.
+
+    The per-minute burst limit alone doesn't bound a full day of steady,
+    below-burst-threshold traffic — and ingest/search/pr-review calls cost
+    real Gemini/Voyage spend, so a second daily ceiling is layered on top.
+    Drop-in replacement for `Depends(get_current_user)`.
+    """
+
+    async def dependency(
+        request: Request,
+        user: User = Depends(rate_limit_by_user(prefix, burst_limit, burst_window_seconds)),
+    ) -> User:
+        key = f"quota:{prefix}:{user.id}"
+        await _check(request.app.state.redis_client, key, daily_limit, window_seconds=86400)
+        return user
+
+    return dependency

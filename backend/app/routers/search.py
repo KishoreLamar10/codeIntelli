@@ -7,7 +7,7 @@ from pydantic import BaseModel
 from app.config import get_settings
 from app.deps import get_current_user
 from app.models.user import User
-from app.services.rate_limit import rate_limit_by_user
+from app.services.rate_limit import gated_user
 from app.services.search import search_code
 
 router = APIRouter(prefix="/api/search", tags=["search"], dependencies=[Depends(get_current_user)])
@@ -39,7 +39,9 @@ class SearchResponse(BaseModel):
 async def search(
     payload: SearchRequest,
     request: Request,
-    user: User = Depends(rate_limit_by_user("search", limit=30, window_seconds=60)),
+    user: User = Depends(
+        gated_user("search", burst_limit=30, burst_window_seconds=60, daily_limit=200)
+    ),
 ) -> SearchResponse:
     settings = get_settings()
     start = time.monotonic()

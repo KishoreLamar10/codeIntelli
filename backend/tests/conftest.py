@@ -72,6 +72,7 @@ async def redis_client(settings):
     # across the whole suite instead of resetting per test.
     keys = [key async for key in client.scan_iter("graph:*")]
     keys += [key async for key in client.scan_iter("ratelimit:*")]
+    keys += [key async for key in client.scan_iter("quota:*")]
     if keys:
         await client.delete(*keys)
     yield client

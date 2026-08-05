@@ -21,6 +21,14 @@ class Settings(BaseSettings):
     # as a secure context and still send Secure cookies over plain HTTP to
     # it, but set COOKIE_SECURE=false explicitly if your local setup needs it.
     cookie_secure: bool = True
+    # Comma-separated list of origins allowed to call the API with credentials.
+    # Defaults to the local Vite dev server; production deployments must set
+    # this to the real frontend origin(s) (e.g. https://codeintelli.up.railway.app).
+    allowed_origins: str = "http://localhost:5173"
+
+    @property
+    def allowed_origins_list(self) -> list[str]:
+        return [origin.strip() for origin in self.allowed_origins.split(",") if origin.strip()]
 
 
 @functools.lru_cache

@@ -70,6 +70,20 @@ async def test_search_rate_limited_per_user_does_not_affect_other_user(
     assert resp.status_code == 200
 
 
+async def test_ingest_records_both_burst_and_daily_quota_counters(
+    authed_client, redis_client, test_user_id
+):
+    resp = await authed_client.post(
+        "/api/ingest", json={"github_url": "https://github.com/octocat/Hello-World"}
+    )
+    assert resp.status_code == 202
+
+    assert await redis_client.get(f"ratelimit:ingest:{test_user_id}") == "1"
+    assert await redis_client.get(f"quota:ingest:{test_user_id}") == "1"
+    # Daily quota key must persist well past the 60s burst window.
+    assert await redis_client.ttl(f"quota:ingest:{test_user_id}") > 3600
+
+
 async def test_ingest_rate_limited_per_user(authed_client, redis_client):
     for _ in range(10):
         resp = await authed_client.post(

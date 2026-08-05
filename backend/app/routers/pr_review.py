@@ -22,7 +22,7 @@ from app.services.github_pr import fetch_pr_diff, validate_pr_url
 from app.services.graph_writer import repo_fqn_from_url
 from app.services.pr_review.graph import build_pr_review_graph
 from app.services.pr_review.state import PRReviewState
-from app.services.rate_limit import rate_limit_by_user
+from app.services.rate_limit import gated_user
 
 router = APIRouter(prefix="/api/pr-review", tags=["pr-review"], dependencies=[Depends(get_current_user)])
 logger = logging.getLogger(__name__)
@@ -40,7 +40,9 @@ def _sse(payload: dict) -> ServerSentEvent:
 async def review_pr(
     payload: PRReviewRequest,
     request: Request,
-    user: User = Depends(rate_limit_by_user("pr-review", limit=5, window_seconds=60)),
+    user: User = Depends(
+        gated_user("pr-review", burst_limit=5, burst_window_seconds=60, daily_limit=15)
+    ),
 ):
     settings = get_settings()
     start = time.monotonic()

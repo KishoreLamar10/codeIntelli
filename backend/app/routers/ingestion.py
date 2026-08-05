@@ -12,7 +12,7 @@ from app.deps import get_current_user
 from app.models.ingestion import IngestionJob, JobStatus
 from app.models.user import User
 from app.services.data_lifecycle import delete_owned_repo
-from app.services.rate_limit import rate_limit_by_user
+from app.services.rate_limit import gated_user
 
 router = APIRouter(prefix="/api/ingest", tags=["ingestion"], dependencies=[Depends(get_current_user)])
 
@@ -70,7 +70,9 @@ async def get_owned_job(
 async def post_ingest(
     payload: IngestRequest,
     request: Request,
-    user: User = Depends(rate_limit_by_user("ingest", limit=10, window_seconds=60)),
+    user: User = Depends(
+        gated_user("ingest", burst_limit=10, burst_window_seconds=60, daily_limit=10)
+    ),
 ) -> IngestResponse:
     validated_url = validate_github_url(payload.github_url)
     job_id = str(uuid.uuid4())
