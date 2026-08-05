@@ -50,7 +50,8 @@ services:
       start_period: 30s
 
   # ---------------------------------------------------------------------------
-  # Redis — async job queue backing store for ARQ + pub/sub for job progress
+  # Redis — pub/sub for ingestion progress, rate limits/quotas, sessions,
+  # login lockout, and short-lived auth tokens (verification/reset/OAuth state)
   # ---------------------------------------------------------------------------
   redis:
     image: redis:7-alpine
@@ -66,7 +67,9 @@ services:
       start_period: 10s
 
   # ---------------------------------------------------------------------------
-  # Backend — FastAPI/uvicorn API server
+  # Backend — FastAPI/uvicorn API server. Ingestion runs as an in-process
+  # asyncio background task (app.services.background_tasks), not a separate
+  # worker process — there is no standalone worker service in this stack.
   # Runs `alembic upgrade head` before serving so the pgvector extension and
   # all schema migrations are applied before any request can reach the API.
   # Gated behind neo4j/postgres/redis health checks (INFRA-05).
@@ -98,27 +101,6 @@ services:
       timeout: 10s
       retries: 5
       start_period: 30s
-
-  # ---------------------------------------------------------------------------
-  # Worker — ARQ ingestion job processor
-  # Shares the same image as backend. Starts only after backend is healthy so
-  # migrations are guaranteed complete before the worker processes any jobs.
-  # No published ports — worker communicates via Redis only (INFRA-04).
-  # ---------------------------------------------------------------------------
-  worker:
-    build: ./backend
-    env_file:
-      - .env
-    depends_on:
-      neo4j:
-        condition: service_healthy
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      backend:
-        condition: service_healthy
-    command: ["arq", "app.workers.ingestion.WorkerSettings"]
 
   # ---------------------------------------------------------------------------
   # Frontend — Vite dev server (React + TypeScript + Tailwind)

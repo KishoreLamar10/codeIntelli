@@ -68,11 +68,28 @@ A production-grade portfolio project that ingests GitHub repositories, models th
 
 # Pub/sub for job progress — one PubSub object per consumer task:
 
-#### ARQ (Background Job Queue)
+#### Background jobs — DEVIATION from ARQ
+
+> **2026-08-05 decision**: dropped ARQ in favor of running ingestion as an
+> in-process asyncio background task inside the FastAPI backend
+> (`app/services/background_tasks.py`) — no separate worker process or
+> Compose/Railway service. Reason: eliminates the one dependency that made
+> genuinely free hosting (e.g. Render's free tier, which has no free
+> background-worker plan) impossible; Redis is still used for ingestion
+> progress pub/sub, rate limits/quotas, sessions, and lockout, just not as a
+> job queue. Trade-off accepted: an in-flight ingestion is lost if the
+> process restarts mid-job (no persistence/retry across restarts, unlike
+> ARQ) — acceptable at portfolio scope, revisit if this ever needs to survive
+> deploys mid-ingestion.
+
+<details>
+<summary>Original plan (superseded, kept for history)</summary>
 
 | Technology | Version | Purpose | Why |
 |------------|---------|---------|-----|
 | arq | >=0.28.0 | Ingestion job queue | Async-native; Redis-backed; job status + retries; no Celery complexity |
+
+</details>
 
 # app/workers/ingestion.py
 
@@ -162,8 +179,7 @@ A production-grade portfolio project that ingests GitHub repositories, models th
 | neo4j | neo4j:5-community | 7474, 7687 | Community edition; APOC plugin for advanced queries |
 | postgres | pgvector/pgvector:pg16 | 5432 | Pre-built image with pgvector extension; no custom Dockerfile needed |
 | redis | redis:7-alpine | 6379 | Alpine = minimal footprint; persistent volume for crash recovery |
-| backend | python:3.12-slim | 8000 | FastAPI + uvicorn; ARQ worker as separate Compose service |
-| worker | (same image as backend) | — | ARQ ingestion worker; separate process, shares codebase |
+| backend | python:3.12-slim | 8000 | FastAPI + uvicorn; ingestion runs in-process (see Background jobs deviation above) — no separate worker service |
 | frontend | node:20-alpine (dev) | 5173 | Vite dev server; nginx in production |
 
 ## Alternatives Considered

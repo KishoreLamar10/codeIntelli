@@ -12,9 +12,8 @@ pgvector>=0.3.6
 # Neo4j
 neo4j>=5.28,<7
 
-# Redis + Job Queue
+# Redis — pub/sub, rate limits/quotas, sessions, caching
 redis[hiredis]>=5.0
-arq>=0.28.0
 
 # AI / Agents
 langgraph>=1.2.6

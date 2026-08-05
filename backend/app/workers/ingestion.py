@@ -1,3 +1,10 @@
+"""Repository ingestion pipeline — runs as an in-process asyncio background
+task (see app.services.background_tasks), not a separate worker process.
+Takes its dependencies (session_maker, neo4j_driver, redis_client) directly
+rather than through a job-queue context dict, since it now runs inside the
+same FastAPI process that already constructed all three in app.state.
+"""
+
 import asyncio
 import functools
 import json
@@ -10,17 +17,12 @@ from typing import Optional
 from urllib.parse import urlparse
 
 import httpx
-import redis.asyncio
-from arq.connections import RedisSettings
 from git import Repo
-from neo4j import AsyncGraphDatabase
 from sqlalchemy import update
-from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 
 from app.config import get_settings
 from app.models.ingestion import IngestionJob, JobStatus
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
 logger = logging.getLogger(__name__)
 
 MAX_REPO_SIZE_KB = 500 * 1024
@@ -28,27 +30,7 @@ MAX_ON_DISK_BYTES = 500 * 1024 * 1024
 MAX_FILE_COUNT = 10000
 
 
-async def on_startup(ctx: dict) -> None:
-    settings = get_settings()
-    engine = create_async_engine(settings.database_url, pool_pre_ping=True)
-    ctx["engine"] = engine
-    ctx["session_maker"] = async_sessionmaker(engine, expire_on_commit=False)
-    ctx["neo4j_driver"] = AsyncGraphDatabase.driver(
-        settings.neo4j_uri, auth=(settings.neo4j_user, settings.neo4j_password)
-    )
-    ctx["pub_redis"] = redis.asyncio.from_url(settings.redis_url, decode_responses=True)
-    logger.info("ARQ ingestion worker started")
-
-
-async def on_shutdown(ctx: dict) -> None:
-    await ctx["engine"].dispose()
-    await ctx["neo4j_driver"].close()
-    await ctx["pub_redis"].aclose()
-    logger.info("ARQ ingestion worker shutting down")
-
-
-async def _set_status(ctx: dict, job_id: str, status: str, **event) -> None:
-    session_maker = ctx["session_maker"]
+async def _set_status(session_maker, redis_client, job_id: str, status: str, **event) -> None:
     values = {"status": status}
     for key in ("files_total", "files_done", "current_file", "progress_pct", "elapsed_ms", "error"):
         if key in event:
@@ -61,7 +43,7 @@ async def _set_status(ctx: dict, job_id: str, status: str, **event) -> None:
             )
 
     payload = {"step": status, **{k: v for k, v in event.items() if v is not None}}
-    await ctx["pub_redis"].publish(f"ingest:progress:{job_id}", json.dumps(payload))
+    await redis_client.publish(f"ingest:progress:{job_id}", json.dumps(payload))
 
 
 def _repo_size_kb_from_github(github_url: str, token: Optional[str]) -> Optional[int]:
@@ -124,8 +106,10 @@ def _cleanup_repo(path: Path) -> None:
 
 
 async def ingest_repo(
-    ctx: dict,
     *,
+    session_maker,
+    neo4j_driver,
+    redis_client,
     job_id: str,
     github_url: str,
     owner_id: str,
@@ -140,35 +124,37 @@ async def ingest_repo(
     token = user_github_token or settings.github_token
 
     try:
-        await _set_status(ctx, job_id, JobStatus.cloning.value)
+        await _set_status(session_maker, redis_client, job_id, JobStatus.cloning.value)
         repo_path = await _clone_repo(github_url, job_id, token)
 
-        await _set_status(ctx, job_id, JobStatus.parsing.value)
+        await _set_status(session_maker, redis_client, job_id, JobStatus.parsing.value)
         from app.services.ast_parser import parse_repository
 
         parsed_files, fqn_map, edges = await parse_repository(repo_path)
 
         await _set_status(
-            ctx,
+            session_maker,
+            redis_client,
             job_id,
             JobStatus.graphing.value,
             files_total=len(parsed_files),
         )
         from app.services.graph_writer import write_repository_graph
 
-        await write_repository_graph(ctx["neo4j_driver"], github_url, parsed_files, edges)
+        await write_repository_graph(neo4j_driver, github_url, parsed_files, edges)
 
-        await _set_status(ctx, job_id, JobStatus.embedding.value)
+        await _set_status(session_maker, redis_client, job_id, JobStatus.embedding.value)
         from app.services.embedding_writer import embed_and_store
 
         await embed_and_store(
-            ctx["session_maker"], settings.voyage_api_key, job_id, owner_id, parsed_files
+            session_maker, settings.voyage_api_key, job_id, owner_id, parsed_files
         )
 
         elapsed_ms = int((time.monotonic() - start) * 1000)
         file_count = len(parsed_files)
         await _set_status(
-            ctx,
+            session_maker,
+            redis_client,
             job_id,
             JobStatus.complete.value,
             files_total=file_count,
@@ -185,16 +171,8 @@ async def ingest_repo(
     except Exception as exc:
         error_message = str(exc).replace(token or "\0impossible\0", "***")
         logger.exception("ingest_failed job_id=%s", job_id)
-        await _set_status(ctx, job_id, JobStatus.failed.value, error=error_message)
+        await _set_status(session_maker, redis_client, job_id, JobStatus.failed.value, error=error_message)
         raise
     finally:
         if repo_path is not None:
             _cleanup_repo(repo_path)
-
-
-class WorkerSettings:
-    functions = [ingest_repo]
-    on_startup = on_startup
-    on_shutdown = on_shutdown
-    health_check_interval = 30
-    redis_settings = RedisSettings.from_dsn(get_settings().redis_url)

@@ -12,16 +12,17 @@ from app.main import app
 from app.models import Base
 
 
-class FakeArqPool:
+class FakeIngestRepo:
+    """Stands in for app.workers.ingestion.ingest_repo — records the kwargs
+    it was called with and returns immediately, so tests exercise the real
+    in-process background-task machinery (app.services.background_tasks)
+    without actually cloning/parsing/embedding a real repository."""
+
     def __init__(self):
         self.calls = []
 
-    async def enqueue_job(self, function_name, **kwargs):
-        self.calls.append({"function": function_name, **kwargs})
-        return None
-
-    async def aclose(self):
-        pass
+    async def __call__(self, **kwargs):
+        self.calls.append(kwargs)
 
 
 @pytest.fixture(scope="session")
@@ -64,12 +65,12 @@ async def redis_client(settings):
     import redis.asyncio
 
     client = redis.asyncio.from_url(settings.redis_url, decode_responses=True)
-    # Scope the flush to the graph query cache + rate limit counters only —
-    # this Redis instance is shared with ARQ's job queue and ingestion
-    # pub/sub, which must not be disturbed by test setup. Rate limit keys
-    # must be cleared per-test since ASGITransport requests all share the
-    # same "unknown" client IP, so counters would otherwise accumulate
-    # across the whole suite instead of resetting per test.
+    # Scope the flush to known key prefixes only — this Redis instance is
+    # also used for ingestion progress pub/sub, which must not be disturbed
+    # by test setup. Rate limit keys must be cleared per-test since
+    # ASGITransport requests all share the same "unknown" client IP, so
+    # counters would otherwise accumulate across the whole suite instead of
+    # resetting per test.
     keys = [key async for key in client.scan_iter("graph:*")]
     keys += [key async for key in client.scan_iter("ratelimit:*")]
     keys += [key async for key in client.scan_iter("quota:*")]
@@ -86,17 +87,19 @@ async def redis_client(settings):
 
 
 @pytest_asyncio.fixture
-async def fake_arq_pool():
-    return FakeArqPool()
+async def fake_ingest_repo(monkeypatch):
+    fake = FakeIngestRepo()
+    monkeypatch.setattr("app.routers.ingestion.ingest_repo", fake)
+    return fake
 
 
 @pytest_asyncio.fixture
-async def app_client(async_engine, fake_arq_pool, redis_client, neo4j_driver):
+async def app_client(async_engine, fake_ingest_repo, redis_client, neo4j_driver):
     session_maker = async_sessionmaker(async_engine, expire_on_commit=False)
     app.state.session_maker = session_maker
-    app.state.arq_pool = fake_arq_pool
     app.state.redis_client = redis_client
     app.state.neo4j_driver = neo4j_driver
+    app.state.background_tasks = set()
 
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:

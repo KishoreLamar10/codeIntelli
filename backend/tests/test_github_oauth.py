@@ -1,3 +1,4 @@
+import asyncio
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -126,7 +127,7 @@ async def test_unlink_github_clears_token(
 
 
 async def test_ingest_uses_linked_token_over_shared_server_token(
-    authed_client, redis_client, github_oauth_configured, monkeypatch, fake_arq_pool
+    authed_client, redis_client, github_oauth_configured, monkeypatch, fake_ingest_repo
 ):
     await _link_account(authed_client, redis_client, monkeypatch)
 
@@ -135,5 +136,6 @@ async def test_ingest_uses_linked_token_over_shared_server_token(
     )
     assert resp.status_code == 202
 
-    call = fake_arq_pool.calls[-1]
+    await asyncio.sleep(0)
+    call = fake_ingest_repo.calls[-1]
     assert call["user_github_token"] == "gho_faketoken123"

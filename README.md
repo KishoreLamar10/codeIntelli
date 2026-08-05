@@ -22,30 +22,31 @@ you see a real empty state, not a fabricated one.
 ┌──────────────────────────────────────────────────────────────────────┐
 │                        FastAPI backend (Python)                      │
 │  /api/auth   /api/ingest   /api/graph   /api/search  /api/pr-review   │
-└───┬──────────────┬──────────────┬──────────────┬──────────────┬─────┘
-    │              │              │              │              │
-    ▼              ▼              ▼              ▼              ▼
-┌────────┐   ┌───────────┐  ┌──────────┐  ┌───────────┐  ┌─────────────┐
-│Postgres│   │   Neo4j   │  │  Redis   │  │  ARQ       │  │  LangGraph  │
-│+pgvector│  │  property │  │ cache +  │  │  worker    │  │  PR review  │
-│ users, │   │  graph    │  │ pub/sub  │  │ (ingestion)│  │  pipeline   │
-│ jobs,  │   │ File/Class│  │          │  │            │  │ Security +  │
-│embeddings│ │ /Function │  │          │  │            │  │ DepImpact + │
-└────────┘   │ /Import   │  └──────────┘  └─────┬──────┘  │ CodeQuality │
-             └───────────┘                       │         │  agents     │
-                                                  │         └──────┬──────┘
-                                                  ▼                │
-                                     ┌────────────────────┐        │
-                                     │ tree-sitter AST     │        │
-                                     │ parser (4 languages)│        │
-                                     └────────────────────┘        │
-                                                                    ▼
-        External APIs:  GitHub REST  ·  Voyage AI (voyage-code-3)  ·  Google Gemini
+│  Ingestion runs as an in-process asyncio background task — no        │
+│  separate worker process                                             │
+└───┬──────────────┬──────────────┬──────────────┬─────────────────────┘
+    │              │              │              │
+    ▼              ▼              ▼              ▼
+┌────────┐   ┌───────────┐  ┌──────────┐  ┌─────────────┐
+│Postgres│   │   Neo4j   │  │  Redis   │  │  LangGraph  │
+│+pgvector│  │  property │  │ pub/sub +│  │  PR review  │
+│ users, │   │  graph    │  │ sessions │  │  pipeline   │
+│ jobs,  │   │ File/Class│  │ /rate    │  │ Security +  │
+│embeddings│ │ /Function │  │ limits/  │  │ DepImpact + │
+└───┬────┘   │ /Import   │  │ quotas   │  │ CodeQuality │
+    │        └───────────┘  └──────────┘  │  agents     │
+    ▼                                     └──────┬──────┘
+┌────────────────────┐                           │
+│ tree-sitter AST     │                           ▼
+│ parser (4 languages)│      External APIs: GitHub REST · Voyage AI
+└────────────────────┘             (voyage-code-3) · Google Gemini
 ```
 
-**Ingestion flow**: `POST /api/ingest` → ARQ job → clone → tree-sitter parse
-(Python/JS/TS/Java) → two-pass FQN resolution → Neo4j graph write → Voyage
-embeddings → pgvector — with live progress over SSE the whole way.
+**Ingestion flow**: `POST /api/ingest` starts an in-process background task
+→ clone → tree-sitter parse (Python/JS/TS/Java) → two-pass FQN resolution →
+Neo4j graph write → Voyage embeddings → pgvector — with live progress over
+SSE the whole way (Redis pub/sub bridges the background task to whichever
+request is subscribed, even across multiple backend processes).
 
 **PR review flow**: `POST /api/pr-review` fetches a real GitHub PR diff, fans
 three agents out in parallel via LangGraph `Send` (Security + Code Quality
@@ -69,7 +70,7 @@ similarity floor so an unrelated query returns a real empty state instead of
 | Backend | FastAPI (async) + SQLAlchemy 2.0 + Alembic |
 | Graph | Neo4j 5 (property graph, Cypher, APOC) |
 | Relational + vectors | PostgreSQL 16 + pgvector (HNSW index) |
-| Cache / queue | Redis + ARQ (background ingestion jobs) |
+| Cache / pub-sub | Redis (ingestion progress, rate limits/quotas, sessions) |
 | AST parsing | tree-sitter (Python, JavaScript/JSX, TypeScript/TSX, Java) |
 | Embeddings | Voyage AI `voyage-code-3` (1024-dim) |
 | PR review agents | LangGraph + Google Gemini (`gemini-2.5-flash`) — see note below |
@@ -114,9 +115,9 @@ docker compose up -d
 ```
 
 This starts Neo4j, PostgreSQL+pgvector, Redis, the FastAPI backend (runs
-Alembic migrations before serving), the ARQ ingestion worker, and the Vite
-frontend — gated on health checks so nothing accepts traffic before its
-dependencies are actually ready.
+Alembic migrations before serving; ingestion runs in-process, not as a
+separate worker), and the Vite frontend — gated on health checks so nothing
+accepts traffic before its dependencies are actually ready.
 
 - Frontend: http://localhost:5173
 - Backend: http://localhost:8000 (`/health`, `/docs` for OpenAPI)
@@ -282,7 +283,7 @@ backend/
       pr_review/           LangGraph state, agents, graph wiring
       auth.py               JWT + bcrypt
     models/          SQLAlchemy models (User, IngestionJob, CodeEmbedding)
-    workers/         ARQ ingestion worker
+    workers/         ingestion pipeline (runs as an in-process background task)
   alembic/versions/  0001 pgvector, 0002 ingestion_jobs, 0003 code_embeddings, 0004 users
   tests/             64 tests against real services
 frontend/

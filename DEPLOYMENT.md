@@ -1,11 +1,15 @@
 # Deploying CodeIntelli to Railway
 
-This stack has five moving parts — Postgres+pgvector, Neo4j, Redis, the FastAPI
-backend, the ARQ worker — plus the React frontend. Railway hosts all six as
-separate services inside one project. Redis and (optionally) Postgres can use
-Railway's managed plugins; Postgres needs the `pgvector` extension though, which
-Railway's stock Postgres image doesn't ship, so this guide deploys it (and
-Neo4j, which Railway has no managed offering for at all) as plain Docker-image
+This stack has four moving parts — Postgres+pgvector, Neo4j, Redis, the
+FastAPI backend — plus the React frontend. There's no separate worker
+process: ingestion runs as an in-process background task inside the backend
+itself (see `app/services/background_tasks.py`), not a standalone job-queue
+consumer, so there's one fewer service to deploy than earlier versions of
+this guide had. Railway hosts the remaining five as separate services inside
+one project. Redis and (optionally) Postgres can use Railway's managed
+plugins; Postgres needs the `pgvector` extension though, which Railway's
+stock Postgres image doesn't ship, so this guide deploys it (and Neo4j,
+which Railway has no managed offering for at all) as plain Docker-image
 services instead.
 
 None of this can be done for you from here — it needs your own Railway
@@ -32,7 +36,7 @@ In the Railway dashboard: **New Project → Empty Project**.
 - Add a volume mounted at `/var/lib/postgresql/data`
 - Variables: `POSTGRES_USER`, `POSTGRES_PASSWORD` (generate a strong one),
   `POSTGRES_DB=codeintelli`
-- Name the service `postgres` — the backend/worker will reach it at
+- Name the service `postgres` — the backend will reach it at
   `postgres.railway.internal:5432` (Railway's private DNS uses the service name)
 - Do **not** expose this publicly.
 
@@ -75,7 +79,7 @@ In the Railway dashboard: **New Project → Empty Project**.
   GEMINI_MODEL=gemini-2.5-flash
   VOYAGE_API_KEY=<real key>
   COOKIE_SECURE=true
-  ALLOWED_ORIGINS=<filled in after step 4, once the frontend domain exists>
+  ALLOWED_ORIGINS=<filled in after step 3, once the frontend domain exists>
   FRONTEND_URL=<same as ALLOWED_ORIGINS — used to build verification/reset email links>
   RESEND_API_KEY=<optional — leave unset and the app logs email content instead of sending it>
   SENTRY_DSN=<optional — leave unset and error tracking is a no-op>
@@ -90,27 +94,9 @@ In the Railway dashboard: **New Project → Empty Project**.
   (see `backend/Dockerfile`'s default CMD), so schema + the pgvector extension
   are created automatically on first boot.
 
-## 3. Worker service
+## 3. Frontend service
 
-- Add Service → GitHub Repo → this repo again (same repo, second service)
-- Settings → root directory: `backend` (same directory as the backend service —
-  this is the normal Railway pattern for a web+worker pair sharing one image)
-- Settings → Deploy → **Start Command override**:
-  `arq app.workers.ingestion.WorkerSettings`
-- Settings → Deploy → **remove/disable the healthcheck path** — `backend/railway.toml`
-  sets `/health` for the web service, but the worker has no HTTP server at all;
-  leaving the healthcheck on will make Railway restart-loop it.
-- Same environment variables as the backend service (copy them over, or use
-  Railway's "reference variables from another service" feature) — the worker
-  needs `DATABASE_URL`, `NEO4J_URI`/`NEO4J_USER`/`NEO4J_PASSWORD`, `REDIS_URL`,
-  `GEMINI_API_KEY` is not needed here (that's PR review, which runs in the
-  request path, not the worker) but `VOYAGE_API_KEY` is (embeddings run in the
-  ingestion worker).
-- No public domain needed — this service only talks to Redis/Postgres/Neo4j.
-
-## 4. Frontend service
-
-- Add Service → GitHub Repo → this repo (third service)
+- Add Service → GitHub Repo → this repo (second service)
 - Settings → root directory: `frontend`
 - Railway auto-detects `frontend/railway.toml` (`Dockerfile.prod`, multi-stage
   node build → nginx).
@@ -123,17 +109,17 @@ In the Railway dashboard: **New Project → Empty Project**.
   (not just a restart) if it ever changes.
 - Settings → Networking → Generate Domain — this is the real app URL.
 
-## 5. Close the loop: CORS
+## 4. Close the loop: CORS
 
 Go back to the **backend** service and set:
 ```
-ALLOWED_ORIGINS=<the frontend's public domain from step 4>
+ALLOWED_ORIGINS=<the frontend's public domain from step 3>
 ```
 Redeploy the backend. Without this, the browser will block every API call
 from the deployed frontend with a CORS error (the backend defaults to
 allowing only `http://localhost:5173`, per `backend/app/config.py`).
 
-## 6. Smoke test
+## 5. Smoke test
 
 ```
 curl https://<backend-domain>/health
@@ -163,25 +149,21 @@ The linked token is encrypted at rest (Fernet, via `ENCRYPTION_KEY`) in the
 `users` table, never logged, and preferred over the shared `GITHUB_TOKEN`
 whenever a linked user starts an ingestion.
 
-## 7. Scaling
+## 6. Scaling
 
-The backend and worker keep no request-path state in process memory — auth
-(JWT + Redis-tracked sessions), rate limits/quotas, login lockout, and the
-graph query cache all live in Postgres/Redis/Neo4j, not in a Python
-dict — so both scale horizontally without any code changes:
-
-- **Backend**: set `UVICORN_WORKERS=<N>` on the backend service to run N
-  uvicorn worker processes inside one container (`backend/Dockerfile`'s CMD
-  reads this, defaulting to 1). For multiple *containers* instead, Railway's
-  "Replicas" setting under the service's Deploy settings does this without
-  touching the Dockerfile at all.
-- **Worker**: ARQ dequeues jobs atomically from Redis, so running more
-  instances of the worker service (Railway Replicas, or locally
-  `docker compose up --scale worker=3`) is safe — jobs are never
-  double-processed.
-- **Neither of these matters until there's real concurrent load** — for a
-  portfolio-scope deployment, the defaults (1 backend worker, 1 ARQ worker)
-  are fine as-is.
+The backend keeps no request-path state in process memory — auth (JWT +
+Redis-tracked sessions), rate limits/quotas, login lockout, and the graph
+query cache all live in Postgres/Redis/Neo4j, not in a Python dict — so it
+scales horizontally without any code changes. Set `UVICORN_WORKERS=<N>` on
+the backend service to run N uvicorn worker processes inside one container
+(`backend/Dockerfile`'s CMD reads this, defaulting to 1); for multiple
+*containers* instead, Railway's "Replicas" setting under the service's
+Deploy settings does this without touching the Dockerfile at all. Since
+ingestion now runs in-process rather than in a separate worker, ingestion
+concurrency scales with backend replicas/workers directly — there's no
+separate knob for it anymore. None of this matters until there's real
+concurrent load; the default (1 worker) is fine for a portfolio-scope
+deployment as-is.
 
 ## What this does not cover
 
@@ -193,3 +175,9 @@ dict — so both scale horizontally without any code changes:
 - **Custom domains** — Railway's generated `*.up.railway.app` domains already
   have TLS; adding your own domain is an extra (optional) step in each
   service's Networking settings, not required for this to work.
+- **Genuinely free alternatives to Railway** — with no separate worker
+  process left to host, Render's free web-service tier (which has no
+  free background-worker plan — previously the actual blocker) becomes
+  viable, paired with Neo4j AuraDB Free, Supabase (free Postgres/pgvector),
+  and Upstash (free Redis). This guide doesn't cover that path; ask if you
+  want it written up.

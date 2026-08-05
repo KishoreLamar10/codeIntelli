@@ -1,9 +1,8 @@
+import asyncio
 from contextlib import asynccontextmanager
 
 import redis.asyncio
 import sentry_sdk
-from arq import create_pool
-from arq.connections import RedisSettings
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -34,17 +33,23 @@ async def lifespan(app: FastAPI):
         auth=(settings.neo4j_user, settings.neo4j_password),
     )
     redis_client = redis.asyncio.from_url(settings.redis_url, decode_responses=True)
-    arq_pool = await create_pool(RedisSettings.from_dsn(settings.redis_url))
 
     app.state.engine = engine
     app.state.session_maker = session_maker
     app.state.neo4j_driver = neo4j_driver
     app.state.redis_client = redis_client
-    app.state.arq_pool = arq_pool
+    # In-process ingestion tasks (see app.services.background_tasks) —
+    # tracked here so a running task can't be garbage-collected mid-flight.
+    app.state.background_tasks = set()
 
     yield
 
-    await arq_pool.aclose()
+    # Best-effort: let in-flight ingestions finish rather than abandoning
+    # them outright on shutdown. Not a hard guarantee (a hard container
+    # kill still cuts them off) — acceptable at this scope.
+    if app.state.background_tasks:
+        await asyncio.gather(*app.state.background_tasks, return_exceptions=True)
+
     await engine.dispose()
     await neo4j_driver.close()
     await redis_client.aclose()

@@ -1,4 +1,4 @@
-import json
+import asyncio
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -30,7 +30,7 @@ def test_invalid_url_rejected(url):
     assert exc_info.value.status_code == 400
 
 
-async def test_job_created(authed_client, fake_arq_pool, async_session):
+async def test_job_created(authed_client, fake_ingest_repo, async_session):
     resp = await authed_client.post("/api/ingest", json={"github_url": "https://github.com/psf/requests"})
     assert resp.status_code == 202
     body = resp.json()
@@ -42,17 +42,20 @@ async def test_job_created(authed_client, fake_arq_pool, async_session):
     assert len(rows) == 1
     assert rows[0].status == JobStatus.queued.value
 
-    assert len(fake_arq_pool.calls) == 1
-    assert fake_arq_pool.calls[0]["function"] == "ingest_repo"
+    await asyncio.sleep(0)  # let the scheduled background task actually run
+    assert len(fake_ingest_repo.calls) == 1
+    assert fake_ingest_repo.calls[0]["github_url"] == "https://github.com/psf/requests"
 
 
-async def test_invalid_url_creates_no_job(authed_client, fake_arq_pool, async_session):
+async def test_invalid_url_creates_no_job(authed_client, fake_ingest_repo, async_session):
     resp = await authed_client.post("/api/ingest", json={"github_url": "https://gitlab.com/a/b"})
     assert resp.status_code == 400
 
     result = await async_session.execute(select(IngestionJob))
     assert result.scalars().all() == []
-    assert fake_arq_pool.calls == []
+
+    await asyncio.sleep(0)
+    assert fake_ingest_repo.calls == []
 
 
 async def test_clone_creates_and_cleans_temp(local_git_repo, tmp_path, monkeypatch):
@@ -111,12 +114,6 @@ async def test_timing_logged(async_session, async_engine, caplog):
 
     fake_parsed = ([], {}, [])
 
-    ctx = {
-        "session_maker": session_maker,
-        "neo4j_driver": AsyncMock(),
-        "pub_redis": AsyncMock(),
-    }
-
     import app.services.ast_parser as ast_parser_module
     import app.services.embedding_writer as embedding_writer_module
     import app.services.graph_writer as graph_writer_module
@@ -127,7 +124,14 @@ async def test_timing_logged(async_session, async_engine, caplog):
          patch.object(graph_writer_module, "write_repository_graph", AsyncMock()), \
          patch.object(embedding_writer_module, "embed_and_store", AsyncMock()):
         with caplog.at_level("INFO"):
-            await worker.ingest_repo(ctx, job_id=job_id, github_url="https://github.com/a/b", owner_id="owner-1")
+            await worker.ingest_repo(
+                session_maker=session_maker,
+                neo4j_driver=AsyncMock(),
+                redis_client=AsyncMock(),
+                job_id=job_id,
+                github_url="https://github.com/a/b",
+                owner_id="owner-1",
+            )
 
     assert any("elapsed_ms" in record.message for record in caplog.records)
 

@@ -12,9 +12,11 @@ from sqlalchemy import select
 from app.deps import get_current_user
 from app.models.ingestion import IngestionJob, JobStatus
 from app.models.user import User
+from app.services.background_tasks import run_background
 from app.services.crypto import decrypt
 from app.services.data_lifecycle import delete_owned_repo
 from app.services.rate_limit import gated_user
+from app.workers.ingestion import ingest_repo
 
 logger = logging.getLogger(__name__)
 
@@ -100,12 +102,17 @@ async def post_ingest(
         except Exception:
             logger.warning("github_token_decrypt_failed owner_id=%s", user.id)
 
-    await request.app.state.arq_pool.enqueue_job(
-        "ingest_repo",
-        job_id=job_id,
-        github_url=validated_url,
-        owner_id=user.id,
-        user_github_token=user_github_token,
+    run_background(
+        request.app,
+        ingest_repo(
+            session_maker=request.app.state.session_maker,
+            neo4j_driver=request.app.state.neo4j_driver,
+            redis_client=request.app.state.redis_client,
+            job_id=job_id,
+            github_url=validated_url,
+            owner_id=user.id,
+            user_github_token=user_github_token,
+        ),
     )
 
     return IngestResponse(job_id=job_id, status="queued")
