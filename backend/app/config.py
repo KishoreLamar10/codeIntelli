@@ -31,6 +31,9 @@ class Settings(BaseSettings):
     # When unset, outbound emails are logged instead of sent (safe default
     # for local dev/tests; the app stays fully functional either way).
     resend_api_key: Optional[str] = None
+    # Sentry DSN — error tracking is a no-op until this is set (free tier
+    # at https://sentry.io, no card required).
+    sentry_dsn: Optional[str] = None
 
     @property
     def allowed_origins_list(self) -> list[str]:

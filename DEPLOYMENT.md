@@ -76,6 +76,9 @@ In the Railway dashboard: **New Project → Empty Project**.
   VOYAGE_API_KEY=<real key>
   COOKIE_SECURE=true
   ALLOWED_ORIGINS=<filled in after step 4, once the frontend domain exists>
+  FRONTEND_URL=<same as ALLOWED_ORIGINS — used to build verification/reset email links>
+  RESEND_API_KEY=<optional — leave unset and the app logs email content instead of sending it>
+  SENTRY_DSN=<optional — leave unset and error tracking is a no-op>
   ```
 - Settings → Networking → Generate Domain (public HTTPS URL — you'll need this
   for the frontend's `VITE_API_URL` and for `ALLOWED_ORIGINS`).
@@ -136,14 +139,33 @@ curl https://<backend-domain>/health
 Then open the frontend URL, register an account, and ingest a small public
 repo end-to-end (same golden path as the local walkthrough in `README.md`).
 
+## 7. Scaling
+
+The backend and worker keep no request-path state in process memory — auth
+(JWT + Redis-tracked sessions), rate limits/quotas, login lockout, and the
+graph query cache all live in Postgres/Redis/Neo4j, not in a Python
+dict — so both scale horizontally without any code changes:
+
+- **Backend**: set `UVICORN_WORKERS=<N>` on the backend service to run N
+  uvicorn worker processes inside one container (`backend/Dockerfile`'s CMD
+  reads this, defaulting to 1). For multiple *containers* instead, Railway's
+  "Replicas" setting under the service's Deploy settings does this without
+  touching the Dockerfile at all.
+- **Worker**: ARQ dequeues jobs atomically from Redis, so running more
+  instances of the worker service (Railway Replicas, or locally
+  `docker compose up --scale worker=3`) is safe — jobs are never
+  double-processed.
+- **Neither of these matters until there's real concurrent load** — for a
+  portfolio-scope deployment, the defaults (1 backend worker, 1 ARQ worker)
+  are fine as-is.
+
 ## What this does not cover
 
 - **Voyage AI's free tier (3 RPM / 10K TPM)** still applies in production —
   upgrading that tier is a billing decision only you can make on
   https://dash.voyageai.com.
-- **P2–P4 items** from the priority list (password reset, email verification,
-  login lockout, error tracking, CI, ToS) are unrelated to hosting and are not
-  addressed by this guide.
+- **P4.1 (per-user GitHub OAuth) and P4.2 (ToS/privacy policy)** are product
+  features, not deployment config, and aren't addressed by this guide.
 - **Custom domains** — Railway's generated `*.up.railway.app` domains already
   have TLS; adding your own domain is an extra (optional) step in each
   service's Networking settings, not required for this to work.

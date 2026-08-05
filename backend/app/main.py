@@ -1,20 +1,26 @@
-import logging
 from contextlib import asynccontextmanager
 
 import redis.asyncio
+import sentry_sdk
 from arq import create_pool
 from arq.connections import RedisSettings
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from neo4j import AsyncGraphDatabase
+from prometheus_fastapi_instrumentator import Instrumentator
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 
 from app.config import get_settings
+from app.logging_config import configure_logging
 from app.routers import auth, graph, ingestion, pr_review, search
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
+configure_logging()
+
+# No-op until SENTRY_DSN is set (free tier at sentry.io, no card required).
+if get_settings().sentry_dsn:
+    sentry_sdk.init(dsn=get_settings().sentry_dsn, traces_sample_rate=0.1, send_default_pii=False)
 
 
 @asynccontextmanager
@@ -59,6 +65,11 @@ app.include_router(ingestion.router)
 app.include_router(graph.router)
 app.include_router(pr_review.router)
 app.include_router(search.router)
+
+# Self-contained — no external account needed, unlike Sentry/email. Exposes
+# request counts/latencies/in-progress gauges at /metrics for any Prometheus-
+# compatible scraper (self-hosted or a managed one) to pull.
+Instrumentator().instrument(app).expose(app)
 
 
 @app.get("/health")

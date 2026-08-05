@@ -20,4 +20,7 @@ EXPOSE 8000
 # behind healthchecks) — this default only takes effect when the image runs
 # standalone, e.g. as Railway's backend service, where $PORT is assigned
 # dynamically and there's no separate step to run migrations first.
-CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
+# UVICORN_WORKERS defaults to 1 (no behavior change unless set) — safe to
+# raise because no request-path state lives in process memory; auth,
+# sessions, rate limits/quotas, and caches are all in Postgres/Redis/Neo4j.
+CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers ${UVICORN_WORKERS:-1}"]
