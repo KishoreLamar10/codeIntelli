@@ -1,4 +1,5 @@
 import json
+import logging
 import re
 import uuid
 from urllib.parse import urlparse
@@ -11,8 +12,11 @@ from sqlalchemy import select
 from app.deps import get_current_user
 from app.models.ingestion import IngestionJob, JobStatus
 from app.models.user import User
+from app.services.crypto import decrypt
 from app.services.data_lifecycle import delete_owned_repo
 from app.services.rate_limit import gated_user
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/ingest", tags=["ingestion"], dependencies=[Depends(get_current_user)])
 
@@ -89,8 +93,19 @@ async def post_ingest(
                 )
             )
 
+    user_github_token = None
+    if user.github_access_token_encrypted:
+        try:
+            user_github_token = decrypt(user.github_access_token_encrypted)
+        except Exception:
+            logger.warning("github_token_decrypt_failed owner_id=%s", user.id)
+
     await request.app.state.arq_pool.enqueue_job(
-        "ingest_repo", job_id=job_id, github_url=validated_url, owner_id=user.id
+        "ingest_repo",
+        job_id=job_id,
+        github_url=validated_url,
+        owner_id=user.id,
+        user_github_token=user_github_token,
     )
 
     return IngestResponse(job_id=job_id, status="queued")

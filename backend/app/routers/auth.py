@@ -65,6 +65,7 @@ class UserResponse(BaseModel):
     id: str
     email: str
     is_verified: bool
+    github_linked: bool
 
 
 class ForgotPasswordRequest(BaseModel):
@@ -195,7 +196,12 @@ async def logout(request: Request, response: Response) -> None:
 
 @router.get("/me", response_model=UserResponse)
 async def me(user: User = Depends(get_current_user)) -> UserResponse:
-    return UserResponse(id=user.id, email=user.email, is_verified=user.is_verified)
+    return UserResponse(
+        id=user.id,
+        email=user.email,
+        is_verified=user.is_verified,
+        github_linked=user.github_access_token_encrypted is not None,
+    )
 
 
 @router.get("/verify")

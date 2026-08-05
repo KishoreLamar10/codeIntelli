@@ -34,6 +34,15 @@ class Settings(BaseSettings):
     # Sentry DSN — error tracking is a no-op until this is set (free tier
     # at https://sentry.io, no card required).
     sentry_dsn: Optional[str] = None
+    # GitHub OAuth App credentials — account linking (for private-repo
+    # ingestion under the user's own token) returns 501 until both of
+    # these AND encryption_key are set. Create the OAuth App yourself at
+    # https://github.com/settings/developers.
+    github_oauth_client_id: Optional[str] = None
+    github_oauth_client_secret: Optional[str] = None
+    # Fernet key for encrypting a linked GitHub token at rest. Generate via:
+    #   python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+    encryption_key: Optional[str] = None
 
     @property
     def allowed_origins_list(self) -> list[str]:

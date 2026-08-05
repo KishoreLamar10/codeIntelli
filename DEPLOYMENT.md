@@ -79,6 +79,10 @@ In the Railway dashboard: **New Project → Empty Project**.
   FRONTEND_URL=<same as ALLOWED_ORIGINS — used to build verification/reset email links>
   RESEND_API_KEY=<optional — leave unset and the app logs email content instead of sending it>
   SENTRY_DSN=<optional — leave unset and error tracking is a no-op>
+  GITHUB_OAUTH_CLIENT_ID=<optional — see "GitHub account linking" below>
+  GITHUB_OAUTH_CLIENT_SECRET=<optional>
+  ENCRYPTION_KEY=<optional, required alongside the two above — generate via:
+    python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())">
   ```
 - Settings → Networking → Generate Domain (public HTTPS URL — you'll need this
   for the frontend's `VITE_API_URL` and for `ALLOWED_ORIGINS`).
@@ -138,6 +142,26 @@ curl https://<backend-domain>/health
 
 Then open the frontend URL, register an account, and ingest a small public
 repo end-to-end (same golden path as the local walkthrough in `README.md`).
+
+## GitHub account linking (optional)
+
+Without this, ingestion only works on public repos, using this deployment's
+single shared `GITHUB_TOKEN`. To let each user link their own GitHub account
+and ingest their own private repos:
+
+1. On GitHub: Settings → Developer settings → OAuth Apps → New OAuth App.
+   - Homepage URL: the frontend's public domain.
+   - Authorization callback URL: `<backend public domain>/api/auth/github/callback`
+     — must match exactly, including no trailing slash.
+2. Set `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET`, and
+   `ENCRYPTION_KEY` on the **backend** service (see step 2's variable list).
+   All three must be set together — any missing one and the feature 501s.
+3. Redeploy the backend. A "Connect GitHub" button appears on the dashboard
+   once a user is logged in.
+
+The linked token is encrypted at rest (Fernet, via `ENCRYPTION_KEY`) in the
+`users` table, never logged, and preferred over the shared `GITHUB_TOKEN`
+whenever a linked user starts an ingestion.
 
 ## 7. Scaling
 

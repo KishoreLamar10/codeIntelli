@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 
 from app.config import get_settings
 from app.logging_config import configure_logging
-from app.routers import auth, graph, ingestion, pr_review, search
+from app.routers import auth, github_oauth, graph, ingestion, pr_review, search
 
 configure_logging()
 
@@ -61,6 +61,7 @@ app.add_middleware(
 )
 
 app.include_router(auth.router)
+app.include_router(github_oauth.router)
 app.include_router(ingestion.router)
 app.include_router(graph.router)
 app.include_router(pr_review.router)

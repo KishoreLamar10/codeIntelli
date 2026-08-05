@@ -7,7 +7,9 @@ import { useAuth } from './context/AuthContext'
 import { DashboardPage } from './pages/DashboardPage'
 import { GraphPage } from './pages/GraphPage'
 import { PRReviewPage } from './pages/PRReviewPage'
+import { PrivacyPage } from './pages/PrivacyPage'
 import { ResetPasswordPage } from './pages/ResetPasswordPage'
+import { TermsPage } from './pages/TermsPage'
 import { VerifyEmailPage } from './pages/VerifyEmailPage'
 
 function AppShell() {
@@ -67,6 +69,8 @@ export default function App() {
             not the visitor is currently logged in. */}
         <Route path="/verify" element={<VerifyEmailPage />} />
         <Route path="/reset-password" element={<ResetPasswordPage />} />
+        <Route path="/terms" element={<TermsPage />} />
+        <Route path="/privacy" element={<PrivacyPage />} />
         <Route path="/*" element={<Gated />} />
       </Routes>
     </BrowserRouter>

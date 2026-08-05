@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { GitHubLinkCard } from '../components/GitHubLinkCard'
 import { IngestionForm } from '../components/IngestionForm'
 import { IngestionProgress } from '../components/IngestionProgress'
 import { useAuth } from '../context/AuthContext'
@@ -105,6 +106,8 @@ export function DashboardPage() {
         <IngestionForm token={token} onJobStarted={setJobId} />
         <IngestionProgress jobId={jobId} token={token} />
       </div>
+
+      <GitHubLinkCard token={token} />
 
       <p className="text-xs text-slate-600">
         API: <span className="font-mono">{API_BASE}/health</span>

@@ -6,6 +6,7 @@ interface AuthUser {
   id: string
   email: string
   is_verified: boolean
+  github_linked: boolean
 }
 
 interface AuthContextValue {

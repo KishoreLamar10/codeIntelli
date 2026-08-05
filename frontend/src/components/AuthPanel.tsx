@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 
 const API_BASE = import.meta.env.VITE_API_URL ?? 'http://localhost:8000'
@@ -164,6 +165,15 @@ export function AuthPanel() {
             )}
           </form>
         )}
+      </div>
+
+      <div className="flex justify-center gap-4">
+        <Link to="/terms" className="text-xs text-slate-500 hover:text-indigo hover:underline">
+          Terms
+        </Link>
+        <Link to="/privacy" className="text-xs text-slate-500 hover:text-indigo hover:underline">
+          Privacy
+        </Link>
       </div>
     </div>
   )

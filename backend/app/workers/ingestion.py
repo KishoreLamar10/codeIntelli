@@ -123,14 +123,25 @@ def _cleanup_repo(path: Path) -> None:
     shutil.rmtree(path, ignore_errors=True)
 
 
-async def ingest_repo(ctx: dict, *, job_id: str, github_url: str, owner_id: str) -> None:
+async def ingest_repo(
+    ctx: dict,
+    *,
+    job_id: str,
+    github_url: str,
+    owner_id: str,
+    user_github_token: Optional[str] = None,
+) -> None:
     settings = get_settings()
     start = time.monotonic()
     repo_path: Optional[Path] = None
+    # A user's own linked token (private-repo access) takes priority over
+    # the shared server-side token (public repos, or whatever it was
+    # manually granted access to outside this app).
+    token = user_github_token or settings.github_token
 
     try:
         await _set_status(ctx, job_id, JobStatus.cloning.value)
-        repo_path = await _clone_repo(github_url, job_id, settings.github_token)
+        repo_path = await _clone_repo(github_url, job_id, token)
 
         await _set_status(ctx, job_id, JobStatus.parsing.value)
         from app.services.ast_parser import parse_repository
@@ -172,7 +183,7 @@ async def ingest_repo(ctx: dict, *, job_id: str, github_url: str, owner_id: str)
             elapsed_ms,
         )
     except Exception as exc:
-        error_message = str(exc).replace(settings.github_token or "\0impossible\0", "***")
+        error_message = str(exc).replace(token or "\0impossible\0", "***")
         logger.exception("ingest_failed job_id=%s", job_id)
         await _set_status(ctx, job_id, JobStatus.failed.value, error=error_message)
         raise
